@@ -791,7 +791,9 @@ const SITES = {
   drive: 'https://drive.google.com', 'google drive': 'https://drive.google.com', docs: 'https://docs.google.com',
   netflix: 'https://www.netflix.com', 'disney plus': 'https://www.disneyplus.com', 'disney': 'https://www.disneyplus.com',
   'prime video': 'https://www.primevideo.com', 'amazon prime': 'https://www.primevideo.com', twitch: 'https://www.twitch.tv',
-  'chat gpt': 'https://chatgpt.com', chatgpt: 'https://chatgpt.com', claude: 'https://claude.ai', github: 'https://github.com'
+  'chat gpt': 'https://chatgpt.com', chatgpt: 'https://chatgpt.com', claude: 'https://claude.ai', github: 'https://github.com',
+  hbo: 'https://play.hbomax.com', 'hbo max': 'https://play.hbomax.com', max: 'https://play.hbomax.com', 'disney+': 'https://www.disneyplus.com',
+  'amazon prime video': 'https://www.primevideo.com'
 };
 // Lo que el dictado suele agregar antes del comando: «hola visión, …», «oye jarvis …»
 function stripWake(s) {
@@ -815,8 +817,58 @@ function openUrl(url, label) {
   // Con el puente activo, Windows abre el enlace: así el navegador no lo bloquea como ventana emergente
   // (en la nube los enlaces se abren en el dispositivo que estás usando, no en el PC)
   if (bridgeUp && !CLOUD) { post('/open', { url }).catch(() => {}); return; }
-  const w = window.open(url, '_blank', 'noopener');
-  if (!w) addMsg(`El navegador bloqueó la ventana. <a href="${esc(url)}" target="_blank" rel="noopener">Abrir ${esc(label)}</a> · Permite las ventanas emergentes para localhost.`, 'sys', true);
+  // (con la opción «noopener» window.open siempre devuelve null; por eso se corta el vínculo a mano)
+  const w = window.open(url, '_blank');
+  if (w) w.opener = null;
+  else addMsg(`El navegador bloqueó la ventana. <a href="${esc(url)}" target="_blank" rel="noopener">Abrir ${esc(label)}</a> · Permite las ventanas emergentes para este sitio.`, 'sys', true);
+}
+
+// Apps: en el celular se abren en su app (en Android se elige la app por su paquete y, si no está
+// instalada, se abre la web); en el computador, siempre en el navegador.
+// Las búsquedas de HBO Max, Disney+ y Prime Video no están documentadas: si alguna falla, se corrige aquí.
+const enc = encodeURIComponent;
+const APPS = {
+  netflix: { name: 'Netflix', web: 'https://www.netflix.com/browse', search: q => `https://www.netflix.com/search?q=${enc(q)}`, android: 'com.netflix.mediaclient' },
+  hbo: { name: 'HBO Max', web: 'https://play.hbomax.com', search: q => `https://play.hbomax.com/search?q=${enc(q)}`, android: 'com.wbd.stream' },
+  disney: { name: 'Disney+', web: 'https://www.disneyplus.com', search: q => `https://www.disneyplus.com/search?q=${enc(q)}`, android: 'com.disney.disneyplus' },
+  prime: { name: 'Prime Video', web: 'https://www.primevideo.com', search: q => `https://www.primevideo.com/search?phrase=${enc(q)}`, android: 'com.amazon.avod.thirdpartyclient' },
+  youtube: { name: 'YouTube', web: 'https://www.youtube.com', android: 'com.google.android.youtube' },
+  'youtube music': { name: 'YouTube Music', web: 'https://music.youtube.com', android: 'com.google.android.apps.youtube.music' },
+  spotify: { name: 'Spotify', web: 'https://open.spotify.com', android: 'com.spotify.music' },
+  instagram: { name: 'Instagram', web: 'https://www.instagram.com', android: 'com.instagram.android' },
+  tiktok: { name: 'TikTok', web: 'https://www.tiktok.com', android: 'com.zhiliaoapp.musically' },
+  facebook: { name: 'Facebook', web: 'https://www.facebook.com', android: 'com.facebook.katana' },
+  whatsapp: { name: 'WhatsApp', web: 'https://web.whatsapp.com', android: 'com.whatsapp' }
+};
+const APP_ALIASES = {
+  'hbo max': 'hbo', max: 'hbo', 'disney plus': 'disney', 'disney+': 'disney', 'prime video': 'prime', 'amazon prime': 'prime',
+  'amazon prime video': 'prime', 'tik tok': 'tiktok', 'youtube musica': 'youtube music'
+};
+const appKey = name => APPS[name] ? name : APP_ALIASES[name];
+const STREAMING_RX = /^(.+?)\s+en\s+(netflix|hbo max|hbo|max|disney plus|disney\+?|prime video|amazon prime video|amazon prime|prime)$/;
+
+function openInApp(key, url = APPS[key].web) {
+  const app = APPS[key];
+  if (!MOBILE) return openUrl(url, app.name);
+  if (/Android/i.test(navigator.userAgent) && app.android) {
+    const u = new URL(url);
+    const intent = `intent://${u.host}${u.pathname}${u.search}#Intent;scheme=https;package=${app.android};S.browser_fallback_url=${enc(url)};end`;
+    location.href = intent;
+    // Si el navegador no dejó abrir la app (p. ej. tras un comando de voz), un toque lo resuelve
+    addMsg(`¿No se abrió? <a href="${esc(intent)}">Toca aquí para abrir ${esc(app.name)}</a>.`, 'sys', true);
+    return;
+  }
+  openUrl(url, app.name); // iPhone: si la app está instalada, iOS abre el enlace en ella
+}
+
+// «reproduce/pon/quiero ver <título> en Netflix/HBO/Disney+/Prime»: busca el título en esa app
+function streaming(phrase) {
+  const m = phrase.match(STREAMING_RX);
+  if (!m) return null;
+  const key = appKey(m[2]);
+  const title = m[1].replace(/^(la |el |los |las )?(pelicula|peli|serie|documental|anime|novela)s? (de |del )?/, '').trim();
+  openInApp(key, APPS[key].search(title));
+  return `Buscando «${title}» en ${APPS[key].name}.`;
 }
 let vaultPath = '', games = [], gamesTried = false;
 const needBridge = CLOUD
@@ -912,6 +964,8 @@ function localCommand(t) {
   }
   if (!m && /\s+en youtube( music)?$/.test(s) && !/^(busca|buscar|encuentra|abre|abrir)\b/.test(s)) m = [s, s];
   if (m && !/^(el )?modo /.test(m[1])) {
+    const st = streaming(m[1]);
+    if (st) return st;
     let q = m[1], music = !/\bvideos?\b/.test(q) && !/^quiero ver/.test(s);
     if (/\s+en youtube music$/.test(q)) { q = q.replace(/\s+en youtube music$/, ''); music = true; }
     else if (/\s+en youtube$/.test(q)) { q = q.replace(/\s+en youtube$/, ''); music = false; }
@@ -940,6 +994,9 @@ function localCommand(t) {
     bridgeUp ? openUrl(url) : location.href = url;
     return 'Abriendo tu memoria en Obsidian.';
   }
+  if (m) { const st = streaming(m[1]); if (st) return st; } // «abre Stranger Things en Netflix»
+  // En el celular, las apps conocidas (Netflix, HBO Max, Disney+, Instagram…) se abren en su app
+  if (m && MOBILE && appKey(m[1])) { openInApp(appKey(m[1])); return `Abriendo ${APPS[appKey(m[1])].name}.`; }
   if (m && SITES[m[1]]) { openUrl(SITES[m[1]], m[1]); return `Abriendo ${m[1]}, señor.`; }
   // Sitio desconocido: abre el primer resultado de búsqueda (lo que tenga que ver con tu cerebro, correo o Drive va a Claude)
   if (m && route(m[1]) !== 'motor') { openUrl(`https://duckduckgo.com/?q=${encodeURIComponent('!ducky ' + m[1])}`, m[1]); return `Abriendo ${m[1]}.`; }
