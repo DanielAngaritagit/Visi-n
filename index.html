@@ -920,7 +920,20 @@ function showFans(on) {
   $('#fanVal').textContent = on ? 'máximo' : 'normal';
   $('#fanCmd').textContent = on ? 'Cooler Boost · ON' : 'Cooler Boost · OFF';
 }
-function localCommand(t) {
+// Juegos que también existen como app de celular (Android: paquete; si no está instalada, abre la Play Store)
+const PHONE_GAMES = [
+  { name: 'Minecraft', rx: /\bminecraft\b/, android: 'com.mojang.minecraftpe' },
+  { name: 'Roblox', rx: /\broblox\b/, android: 'com.roblox.client' },
+  { name: 'Call of Duty Mobile', rx: /\b(call of duty|cod|warzone)\b/, android: 'com.activision.callofduty.shooter' },
+  { name: 'Free Fire', rx: /\bfree ?fire\b/, android: 'com.dts.freefireth' }
+];
+function openPhoneApp(app) {
+  if (!/Android/i.test(navigator.userAgent)) return addMsg(`En iPhone ábrelo desde la pantalla de inicio: Apple no deja que una página abra juegos.`, 'sys');
+  const intent = `intent://#Intent;package=${app.android};end`;
+  location.href = intent;
+  addMsg(`¿No se abrió? <a href="${esc(intent)}">Toca aquí para abrir ${esc(app.name)}</a>.`, 'sys', true);
+}
+function localCommand(t, retry = false) {
   const s = stripWake(norm(t).replace(/[¿?¡!.,:;]/g, ' ').replace(/\s+/g, ' ').trim());
   const sites = Object.keys(SEARCH).join('|');
 
@@ -949,9 +962,22 @@ function localCommand(t) {
   // Juegos
   let m = s.match(/^(?:abre|abrir|abreme|inicia|iniciar|lanza|juega|jugar|vamos a jugar|quiero jugar)\s+(?:a |al |el |la )?(.+)$/);
   if (m && !SITES[m[1]] && !/^(obsidian|el vault|vault|memoria|mi memoria|cerebro|mi cerebro|segundo cerebro|mi segundo cerebro)$/.test(m[1])) {
-    if (bridgeUp && !games.length && !gamesTried) return loadGames().then(() => localCommand(t));
-    const g = findGame(m[1]);
-    if (g) return post('/launch', { id: g.id }).then(r => `Iniciando ${r.name}. Que te diviertas.`);
+    // «… en el celular» abre el juego en el celular; sin decirlo, en el PC
+    const onPhone = /\s+en (el |mi )?(celular|telefono|movil)$/.test(m[1]);
+    const name = m[1].replace(/\s+en (el |mi )?(celular|telefono|movil|pc|computador|computadora|portatil|laptop)$/, '');
+    const phoneGame = PHONE_GAMES.find(p => p.rx.test(name));
+    if (onPhone) {
+      if (!MOBILE) return 'Para abrirlo en el celular, pídemelo desde el celular.';
+      if (phoneGame) { openPhoneApp(phoneGame); return `Abriendo ${phoneGame.name} en el celular.`; }
+      return `No conozco la app de «${name}» para el celular.`;
+    }
+    // La lista de juegos llega del PC: si aún no está, se carga (una vez por pedido) antes de decidir
+    if (bridgeUp && !games.length && !retry) return loadGames().then(() => localCommand(t, true));
+    const g = findGame(name);
+    if (g) return post('/launch', { id: g.id }).then(r => `Iniciando ${r.name} en tu PC. Que te diviertas.`);
+    // PC apagado pero pedido desde el celular: si existe en el celular, se abre ahí
+    if (phoneGame && MOBILE && !bridgeUp) { openPhoneApp(phoneGame); return `Tu PC no está conectado; abro ${phoneGame.name} en el celular.`; }
+    if (phoneGame) return needBridge; // un juego conocido nunca termina en una búsqueda web
     if (/^(juega|jugar|vamos a jugar|quiero jugar)/.test(s)) return games.length
       ? `No encontré ese juego. Tienes: ${games.map(g => g.name).join(', ')}.` : needBridge;
   }
