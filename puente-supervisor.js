@@ -44,8 +44,10 @@ function restart(reason) {
 }
 
 let pending;
-for (const f of ['puente-claude.js', 'juegos-extra.json', 'ventiladores.ps1']) {
-  try { fs.watch(path.join(DIR, f), () => { clearTimeout(pending); pending = setTimeout(() => restart(f + ' cambió'), 1500); }); } catch {}
+const watched = ['puente-claude.js', 'agente-nube.js', 'juegos-extra.json', 'ventiladores.ps1'].map(f => path.join(DIR, f));
+watched.push(path.join(LOG_DIR, 'nube.json')); // configuración del enlace con la nube
+for (const f of watched) {
+  try { fs.watch(f, () => { clearTimeout(pending); pending = setTimeout(() => restart(path.basename(f) + ' cambió'), 1500); }); } catch {}
 }
 
 // Una sola copia del supervisor: este puerto hace de candado (si ya está ocupado, ya hay otro supervisor)

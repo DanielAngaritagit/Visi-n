@@ -14,7 +14,12 @@ const checkSyntax = (file, label = file) => {
 };
 
 console.log('JavaScript');
-for (const f of ['puente-claude.js', 'puente-supervisor.js', 'sw.js', 'server/index.js', 'server/env.js', 'server/db.js', 'server/auth.js', 'scripts/check.js']) checkSyntax(path.join(root, f), f);
+for (const f of ['puente-claude.js', 'puente-supervisor.js', 'agente-nube.js', 'sw.js', 'server/index.js', 'server/env.js', 'server/db.js', 'server/auth.js', 'server/agente.js', 'server/servicios.js', 'scripts/check.js']) checkSyntax(path.join(root, f), f);
+
+// El servidor y el agente deben aceptar exactamente las mismas acciones del PC
+const allowed = f => (fs.readFileSync(path.join(root, f), 'utf8').match(/const ALLOWED = new Set\(\[([\s\S]*?)\]\)/) || [, ''])[1].replace(/\s+/g, ' ').trim();
+allowed('server/agente.js') && allowed('server/agente.js') === allowed('agente-nube.js')
+  ? ok('mismas acciones permitidas en server/agente.js y agente-nube.js') : bad('las acciones permitidas del servidor y del agente no coinciden');
 
 const login = fs.readFileSync(path.join(root, 'acceso.html'), 'utf8');
 login.includes('{{GOOGLE_CLIENT_ID}}') ? ok('acceso.html tiene el lugar para el ID de cliente') : bad('acceso.html perdió {{GOOGLE_CLIENT_ID}}');

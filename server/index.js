@@ -7,6 +7,8 @@ const path = require('path');
 const env = require('./env');
 const db = require('./db');
 const auth = require('./auth');
+const agente = require('./agente');
+const servicios = require('./servicios');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -38,13 +40,17 @@ function send(res, status, body, headers = {}) {
 const json = (res, status, data, headers = {}) =>
   send(res, status, JSON.stringify(data), { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
 
-function readJson(req, limit = 64 * 1024) {
+function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     let body = '';
     req.on('data', d => { body += d; if (body.length > limit) { reject(new Error('Petición demasiado grande.')); req.destroy(); } });
-    req.on('end', () => { try { resolve(body ? JSON.parse(body) : {}); } catch { reject(new Error('JSON no válido.')); } });
+    req.on('end', () => resolve(body));
     req.on('error', reject);
   });
+}
+async function readJson(req, limit = 64 * 1024) {
+  const body = await readBody(req, limit);
+  try { return body ? JSON.parse(body) : {}; } catch { throw new Error('JSON no válido.'); }
 }
 
 // Las peticiones que cambian algo deben venir de la propia Visión (además de la cookie SameSite=Lax)
@@ -84,7 +90,30 @@ async function api(req, res, pathname) {
   const email = await auth.currentEmail(req);
   if (!email) return json(res, 401, { error: 'Inicia sesión.' });
 
-  if (pathname === '/api/yo' && req.method === 'GET') return json(res, 200, { email, neon: db.usingNeon() });
+  if (pathname === '/api/yo' && req.method === 'GET') {
+    return json(res, 200, { email, neon: db.usingNeon(), gemini: !!env.GEMINI_API_KEY, pc: agente.status() });
+  }
+
+  // Lo que se hace en tu PC (Claude, cerebro, juegos, ventiladores…) viaja por el enlace con el agente
+  if (pathname.startsWith('/api/pc/')) {
+    const body = req.method === 'GET' ? undefined : await readBody(req, 400 * 1024);
+    return agente.forward(res, req.method, pathname.slice('/api/pc'.length), body);
+  }
+
+  if (pathname === '/api/gemini' && req.method === 'POST') {
+    const { model, body } = await readJson(req, 300 * 1024);
+    const r = await servicios.gemini(model, body);
+    return json(res, r.status, r.data);
+  }
+  if (pathname === '/api/gemini/modelos' && req.method === 'GET') {
+    const r = await servicios.geminiModels();
+    return json(res, r.status, r.data);
+  }
+  if (pathname === '/api/youtube' && req.method === 'GET') {
+    const q = String(new URL(req.url, 'http://localhost').searchParams.get('q') || '').slice(0, 200);
+    const v = q && await servicios.youtubeFirst(q);
+    return v ? json(res, 200, v) : json(res, 404, { error: 'No encontré resultados en YouTube.' });
+  }
 
   if (pathname === '/api/ajustes' && req.method === 'GET') return json(res, 200, await db.getSettings(email));
   if (pathname === '/api/ajustes' && req.method === 'PUT') {
@@ -133,6 +162,12 @@ const server = http.createServer(async (req, res) => {
     console.error(e);
     if (!res.headersSent) json(res, 500, { error: 'Error del servidor.' });
   }
+});
+
+// El agente del PC se conecta por WebSocket en /agente
+server.on('upgrade', (req, socket, head) => {
+  if (new URL(req.url, 'http://localhost').pathname === '/agente') agente.handleUpgrade(req, socket, head);
+  else socket.destroy();
 });
 
 db.init()

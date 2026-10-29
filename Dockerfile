@@ -1,5 +1,5 @@
-# Visión en la nube (Render). Solo la interfaz y el servidor: el puente, los scripts de Windows
-# y la configuración personal se quedan en el PC (ver .dockerignore).
+# Visión en la nube (Render). Solo la interfaz y el servidor: el puente, el agente, los scripts de
+# Windows y la configuración personal se quedan en el PC (ver .dockerignore).
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production

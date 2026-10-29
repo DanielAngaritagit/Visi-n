@@ -17,8 +17,18 @@ const env = {
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
   // Solo este correo puede entrar (en minúsculas)
   ALLOWED_EMAIL: (process.env.ALLOWED_EMAIL || '').trim().toLowerCase(),
-  SESSION_DAYS: Number(process.env.SESSION_DAYS) || 30
+  SESSION_DAYS: Number(process.env.SESSION_DAYS) || 30,
+  // Clave de Gemini del servidor (opcional): así no hay que pegarla en cada dispositivo
+  GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
+  // Contraseña compartida con el agente del PC (larga y aleatoria; sin ella la nube no acepta al PC)
+  AGENT_TOKEN: process.env.AGENT_TOKEN || ''
 };
+
+if (env.AGENT_TOKEN && env.AGENT_TOKEN.length < 32) {
+  console.error('AGENT_TOKEN es demasiado corto (mínimo 32 caracteres); el enlace con el PC queda desactivado.');
+  env.AGENT_TOKEN = '';
+}
+if (!env.AGENT_TOKEN) console.warn('Sin AGENT_TOKEN: la nube no puede conectarse con tu PC (Claude, cerebro, juegos y ventiladores).');
 
 if (env.GOOGLE_CLIENT_ID && !/^[\w-]+\.apps\.googleusercontent\.com$/.test(env.GOOGLE_CLIENT_ID)) {
   console.error('GOOGLE_CLIENT_ID no tiene el formato de un ID de cliente de Google; se ignora.');
