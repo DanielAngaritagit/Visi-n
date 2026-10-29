@@ -303,6 +303,8 @@
     <section class="panel" aria-label="Juegos y equipo">
       <h2>JUEGOS <span>di «juega …»</span></h2>
       <div class="chips" id="games" style="margin-top:0"><span class="empty">Inicia el puente para ver tus juegos.</span></div>
+      <h2 style="margin-top:0.9rem">PROGRAMAS <span>di «abre …»</span></h2>
+      <div class="chips" id="programs" style="margin-top:0"><span class="empty">Aparecen cuando el motor responde.</span></div>
       <div class="cmds" style="margin-top:0.6rem">
         <button class="cmd" data-cmd="ventiladores"><b>Ventiladores</b><small id="fanCmd">Cooler Boost</small></button>
         <button class="cmd" data-cmd="pausa"><b>Pausa / Play</b><small>música y video</small></button>
@@ -892,6 +894,14 @@ function findGame(q) {
     .replace(/^.*\b(bedrock|minecraft (for |para )?windows)\b.*$/, 'minecraft for windows')
     // «Minecraft» a secas es Bedrock (el Minecraft Launcher oficial manda a la Microsoft Store)
     .replace(/^minecraft$/, 'minecraft for windows')
+    // Nombres cortos de los programas del PC
+    .replace(/^(vs ?code|visual( studio)?( code)?|code)$/, 'visual studio code')
+    .replace(/^(pg ?admin( 4)?|pe ?ge ?admin)$/, 'pgadmin 4')
+    .replace(/^(administrador de )?(hyper|hiper) ?-? ?v$/, 'administrador de hyper v')
+    .replace(/^(cmd|consola|simbolo del sistema|command prompt)$/, 'simbolo del sistema')
+    .replace(/^(power ?shell|terminal)$/, 'windows powershell')
+    .replace(/^(obs|o b s)$/, 'obs studio')
+    .replace(/^(chrome|google chrome|navegador)$/, 'google chrome')
     // Warzone, Black Ops y Modern Warfare se abren desde Call of Duty en Steam
     .replace(/\b(cod|warzone|guarzon|war zone|black ops|bo[67]|modern warfare|mw[23])\b.*$/, 'call of duty')
     .replace(/\b(rdr2?|red dead 2)\b/, 'red dead redemption 2')
@@ -939,6 +949,7 @@ const PHONE_GAMES = [
   { name: 'Fortnite', rx: /\bfortnite\b/, android: 'com.epicgames.fortnite' },
   { name: 'Genshin Impact', rx: /\bgenshin\b/, android: 'com.miHoYo.GenshinImpact' },
   { name: 'Stumble Guys', rx: /\bstumble guys\b/, android: 'com.kitkagames.fallbuddies' },
+  { name: 'Discord', rx: /\bdiscord\b/, android: 'com.discord', scheme: 'discord' },
   // PgSharp (Pokémon GO modificado) no viene de la Play Store y su paquete puede variar: se abre por el
   // enlace de Pokémon GO (pokemongo://) sin fijar paquete, y Android elige la app que lo acepta
   { name: 'PgSharp', rx: /\b(pg ?sharp|pe ?ge ?sharp|pokemon ?go|pokemongo)\b/, scheme: 'pokemongo' }
@@ -993,13 +1004,13 @@ function localCommand(t, retry = false) {
     // La lista de juegos llega del PC: si aún no está, se carga (una vez por pedido) antes de decidir
     if (bridgeUp && !games.length && !retry) return loadGames().then(() => localCommand(t, true));
     const g = findGame(name);
-    if (g) return post('/launch', { id: g.id }).then(r => `Iniciando ${r.name} en tu PC. Que te diviertas.`);
+    if (g) return post('/launch', { id: g.id }).then(r => g.tipo === 'programa' ? `Abriendo ${r.name} en tu PC.` : `Iniciando ${r.name} en tu PC. Que te diviertas.`);
     // No está en el PC (o el PC está apagado) y lo pides desde el celular: se abre en el celular
     if (phoneGame && MOBILE) return openPhoneApp(phoneGame);
     // Un juego conocido nunca termina en una búsqueda web
     if (phoneGame) return bridgeUp ? `${phoneGame.name} no está en tu PC; pídemelo desde el celular para abrirlo ahí.` : needBridge;
     if (/^(juega|jugar|vamos a jugar|quiero jugar)/.test(s)) return games.length
-      ? `No encontré ese juego. Tienes: ${games.map(g => g.name).join(', ')}.` : needBridge;
+      ? `No encontré ese juego. Tienes: ${games.filter(g => g.tipo !== 'programa').map(g => g.name).join(', ')}.` : needBridge;
   }
 
   // Música (YouTube Music por defecto) y videos (YouTube)
@@ -1351,11 +1362,13 @@ async function loadGames() {
   try {
     const r = await fetch(BRIDGE + '/games');
     if (!r.ok) throw new Error();
-    games = await r.json();
-    $('#games').innerHTML = games.length
-      ? games.map(g => `<button class="chip" data-game="${esc(g.id)}">${esc(g.name)}</button>`).join('')
-      : '<span class="empty">No encontré juegos instalados.</span>';
-    $('#games').querySelectorAll('[data-game]').forEach(b => b.onclick = () => handle('juega ' + b.textContent));
+    games = await r.json(); // juegos y programas del PC (cada uno con su tipo)
+    const chips = (list, empty) => list.length
+      ? list.map(g => `<button class="chip" data-game="${esc(g.id)}">${esc(g.name)}</button>`).join('')
+      : `<span class="empty">${empty}</span>`;
+    $('#games').innerHTML = chips(games.filter(g => g.tipo !== 'programa'), 'No encontré juegos instalados.');
+    $('#programs').innerHTML = chips(games.filter(g => g.tipo === 'programa'), 'No encontré tus programas.');
+    document.querySelectorAll('#games [data-game], #programs [data-game]').forEach(b => b.onclick = () => handle('abre ' + b.textContent));
   } catch {}
 }
 

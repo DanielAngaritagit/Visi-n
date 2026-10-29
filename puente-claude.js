@@ -244,6 +244,8 @@ function powershell(script) {
 
 // Juegos instalados: Steam + apps del menú Inicio que parezcan juegos o launchers
 const GAME_RX = /minecraft|prism launcher|roblox player|xbox$|rockstar|fortnite|epic games|league of legends|valorant|riot|genshin|free fire|forza|halo|ea app|ubisoft|battle\.net|gog galaxy|^steam$/i;
+// Programas de trabajo y de uso diario que Visión puede abrir (lista cerrada, por nombre exacto del menú Inicio)
+const PROGRAM_RX = /^(visual studio code|pgadmin 4|administrador de hyper-v|s[ií]mbolo del sistema|windows powershell|discord|obs studio|google chrome)$/i;
 let games = [], gamesAt = 0;
 async function listGames() {
   if (Date.now() - gamesAt < 300000) return games;
@@ -257,7 +259,7 @@ async function listGames() {
         if (!/^appmanifest_\d+\.acf$/.test(f)) continue;
         const acf = fs.readFileSync(path.join(dir, f), 'utf8');
         const name = acf.match(/"name"\s+"([^"]+)"/)?.[1], id = acf.match(/"appid"\s+"(\d+)"/)?.[1];
-        if (name && id && !/redistributable|sdk|proton|runtime/i.test(name)) found.set(name.replace(/[®™]/g, '').trim(), { url: 'steam://rungameid/' + id });
+        if (name && id && !/redistributable|sdk|proton|runtime/i.test(name)) found.set(name.replace(/[®™]/g, '').trim(), { url: 'steam://rungameid/' + id, tipo: 'juego' });
       }
     }
   } catch {}
@@ -266,14 +268,15 @@ async function listGames() {
     for (const a of [].concat(apps)) {
       const name = a.Name.replace(/[®™]/g, '').trim();
       if (found.has(name)) continue;
-      if (a.AppID.startsWith('steam://')) found.set(name, { url: a.AppID });
-      else if (GAME_RX.test(name) && !/studio/i.test(name)) found.set(name, { app: a.AppID });
+      if (a.AppID.startsWith('steam://')) found.set(name, { url: a.AppID, tipo: 'juego' });
+      else if (GAME_RX.test(name) && !/studio/i.test(name)) found.set(name, { app: a.AppID, tipo: 'juego' });
+      else if (PROGRAM_RX.test(name)) found.set(name, { app: a.AppID, tipo: 'programa' });
     }
   } catch {}
   // Juegos agregados a mano (juegos-extra.json): solo .exe que existan
   try {
     const extra = JSON.parse(fs.readFileSync(path.join(__dirname, 'juegos-extra.json'), 'utf8'));
-    for (const g of extra) if (g.name && /\.exe$/i.test(g.path) && fs.existsSync(g.path)) found.set(g.name, { app: g.path });
+    for (const g of extra) if (g.name && /\.exe$/i.test(g.path) && fs.existsSync(g.path)) found.set(g.name, { app: g.path, tipo: 'juego' });
   } catch {}
   games = [...found].map(([name, t], i) => ({ id: String(i), name, ...t })).sort((a, b) => a.name.localeCompare(b.name));
   gamesAt = Date.now();
@@ -361,7 +364,7 @@ http.createServer(async (req, res) => {
       return res.writeHead(200).end('"ok"');
     }
     if (req.method === 'GET' && req.url === '/games') {
-      return res.writeHead(200).end(JSON.stringify((await listGames()).map(({ id, name }) => ({ id, name }))));
+      return res.writeHead(200).end(JSON.stringify((await listGames()).map(({ id, name, tipo }) => ({ id, name, tipo }))));
     }
     if (req.method === 'POST' && req.url === '/launch') {
       const { id } = await readBody(req);
