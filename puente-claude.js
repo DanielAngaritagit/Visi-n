@@ -245,7 +245,7 @@ function powershell(script) {
 // Juegos instalados: Steam + apps del menú Inicio que parezcan juegos o launchers
 const GAME_RX = /minecraft|prism launcher|roblox player|xbox$|rockstar|fortnite|epic games|league of legends|valorant|riot|genshin|free fire|forza|halo|ea app|ubisoft|battle\.net|gog galaxy|^steam$/i;
 // Programas de trabajo y de uso diario que Visión puede abrir (lista cerrada, por nombre exacto del menú Inicio)
-const PROGRAM_RX = /^(visual studio code|pgadmin 4|administrador de hyper-v|s[ií]mbolo del sistema|windows powershell|discord|obs studio|google chrome)$/i;
+const PROGRAM_RX = /^(visual studio code|pgadmin 4|administrador de hyper-v|s[ií]mbolo del sistema|windows powershell|discord|obs studio|google chrome|cisco packet tracer)$/i;
 let games = [], gamesAt = 0;
 async function listGames() {
   if (Date.now() - gamesAt < 300000) return games;
