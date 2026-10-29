@@ -920,9 +920,10 @@ function showFans(on) {
   $('#fanVal').textContent = on ? 'máximo' : 'normal';
   $('#fanCmd').textContent = on ? 'Cooler Boost · ON' : 'Cooler Boost · OFF';
 }
-// Juegos de celular. Chrome en Android solo abre una app por un enlace que ella acepte (no basta el paquete).
-// Los que tienen esquema propio (minecraft://, roblox://) se abren con él; el resto, con la Play Store como
-// lanzador (market://launch?id=…), que abre el juego si está instalado y, si no, su página para instalarlo.
+// Juegos de celular. Una página web en Android solo puede abrir apps que acepten un enlace propio
+// (minecraft://, roblox://, pokemongo://…): abrir por paquete Chrome lo prohíbe, y la Play Store como
+// lanzador (market://launch) en la práctica se queda en la tienda. Los juegos sin enlace propio se avisan
+// en vez de mandar a la tienda (una app nativa de Visión sí podría abrirlos).
 const PHONE_GAMES = [
   { name: 'Minecraft', rx: /\bminecraft\b/, android: 'com.mojang.minecraftpe', scheme: 'minecraft' },
   { name: 'Roblox', rx: /\broblox\b/, android: 'com.roblox.client', scheme: 'roblox' },
@@ -930,9 +931,9 @@ const PHONE_GAMES = [
   { name: 'Call of Duty Mobile', rx: /\b(call of duty|cod)( mobile)?\b/, android: 'com.activision.callofduty.shooter' },
   { name: 'Free Fire MAX', rx: /\bfree ?fire max\b/, android: 'com.dts.freefiremax' },
   { name: 'Free Fire', rx: /\bfree ?fire\b/, android: 'com.dts.freefireth' },
-  { name: 'Clash Royale', rx: /\bclash royale\b/, android: 'com.supercell.clashroyale' },
-  { name: 'Clash of Clans', rx: /\bclash of clans\b/, android: 'com.supercell.clashofclans' },
-  { name: 'Brawl Stars', rx: /\bbrawl ?stars\b/, android: 'com.supercell.brawlstars' },
+  { name: 'Clash Royale', rx: /\bclash royale\b/, android: 'com.supercell.clashroyale', scheme: 'clashroyale' },
+  { name: 'Clash of Clans', rx: /\bclash of clans\b/, android: 'com.supercell.clashofclans', scheme: 'clashofclans' },
+  { name: 'Brawl Stars', rx: /\bbrawl ?stars\b/, android: 'com.supercell.brawlstars', scheme: 'brawlstars' },
   { name: 'Subway Surfers', rx: /\bsubway( surfers?)?\b/, android: 'com.kiloo.subwaysurf' },
   { name: 'PUBG Mobile', rx: /\bpubg\b/, android: 'com.tencent.ig' },
   { name: 'Fortnite', rx: /\bfortnite\b/, android: 'com.epicgames.fortnite' },
@@ -942,16 +943,14 @@ const PHONE_GAMES = [
   // enlace de Pokémon GO (pokemongo://) sin fijar paquete, y Android elige la app que lo acepta
   { name: 'PgSharp', rx: /\b(pg ?sharp|pe ?ge ?sharp|pokemon ?go|pokemongo)\b/, scheme: 'pokemongo' }
 ];
+// Devuelve lo que Visión dice en el chat
 function openPhoneApp(app) {
-  if (!/Android/i.test(navigator.userAgent)) {
-    if (app.scheme) { location.href = `${app.scheme}://`; return; } // iPhone: el mismo esquema
-    return addMsg(`En iPhone ábrelo desde la pantalla de inicio: Apple no deja que una página abra ${esc(app.name)}.`, 'sys');
-  }
-  const intent = app.scheme
-    ? `intent://#Intent;scheme=${app.scheme};${app.android ? `package=${app.android};` : ''}end`
-    : `intent://launch?id=${app.android}#Intent;scheme=market;package=com.android.vending;end`;
+  if (!app.scheme) return `${app.name} no se puede abrir desde una página web: el juego no tiene un enlace que el navegador pueda usar. Ábrelo desde tu pantalla de inicio.`;
+  if (!/Android/i.test(navigator.userAgent)) { location.href = `${app.scheme}://`; return `Abriendo ${app.name}.`; } // iPhone: el mismo esquema
+  const intent = `intent://#Intent;scheme=${app.scheme};${app.android ? `package=${app.android};` : ''}end`;
   location.href = intent;
   addMsg(`¿No se abrió? <a href="${esc(intent)}">Toca aquí para abrir ${esc(app.name)}</a>.`, 'sys', true);
+  return `Abriendo ${app.name} en el celular.`;
 }
 function localCommand(t, retry = false) {
   const s = stripWake(norm(t).replace(/[¿?¡!.,:;]/g, ' ').replace(/\s+/g, ' ').trim());
@@ -988,7 +987,7 @@ function localCommand(t, retry = false) {
     const phoneGame = PHONE_GAMES.find(p => p.rx.test(name));
     if (onPhone) {
       if (!MOBILE) return 'Para abrirlo en el celular, pídemelo desde el celular.';
-      if (phoneGame) { openPhoneApp(phoneGame); return `Abriendo ${phoneGame.name} en el celular.`; }
+      if (phoneGame) return openPhoneApp(phoneGame);
       return `No conozco la app de «${name}» para el celular.`;
     }
     // La lista de juegos llega del PC: si aún no está, se carga (una vez por pedido) antes de decidir
@@ -996,7 +995,7 @@ function localCommand(t, retry = false) {
     const g = findGame(name);
     if (g) return post('/launch', { id: g.id }).then(r => `Iniciando ${r.name} en tu PC. Que te diviertas.`);
     // No está en el PC (o el PC está apagado) y lo pides desde el celular: se abre en el celular
-    if (phoneGame && MOBILE) { openPhoneApp(phoneGame); return `Abriendo ${phoneGame.name} en el celular.`; }
+    if (phoneGame && MOBILE) return openPhoneApp(phoneGame);
     // Un juego conocido nunca termina en una búsqueda web
     if (phoneGame) return bridgeUp ? `${phoneGame.name} no está en tu PC; pídemelo desde el celular para abrirlo ahí.` : needBridge;
     if (/^(juega|jugar|vamos a jugar|quiero jugar)/.test(s)) return games.length
