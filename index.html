@@ -507,11 +507,17 @@ function liveSpeaker() {
 
 /* ---------- Voz (entrada): push-to-talk + manos libres ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+let voiceDetected = false;
 let rec = null, listening = false, pttMode = false, speakingPause = false, heard = '';
 if (SR) {
   rec = new SR();
   rec.lang = 'es-ES'; rec.interimResults = true;
-  rec.onstart = () => { listening = true; $('#mic').classList.add('on'); setState('listening', cfg.handsfree && !pttMode ? 'Di «Visión…»' : 'Escuchando'); startMeter(); };
+  // En celulares el micrófono queda solo para reconocer la voz: Android no deja abrirlo dos veces a la vez,
+  // así que ahí no se abre el medidor de audio y el orbe se anima mientras detecta que hablas
+  rec.onstart = () => { listening = true; $('#mic').classList.add('on'); setState('listening', cfg.handsfree && !pttMode ? 'Di «Visión…»' : 'Escuchando'); if (!MOBILE) startMeter(); };
+  rec.onspeechstart = () => { voiceDetected = true; };
+  rec.onspeechend = () => { voiceDetected = false; };
   rec.onresult = e => {
     let interim = '';
     for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -521,7 +527,15 @@ if (SR) {
     $('#text').placeholder = (heard + interim).trim() || 'Escuchando…';
   };
   rec.onerror = e => {
-    if (e.error === 'not-allowed') addMsg('No tengo permiso para usar el micrófono. Actívalo en el candado de la barra de direcciones.', 'sys');
+    const why = {
+      'not-allowed': 'No tengo permiso para usar el micrófono. Actívalo en el candado de la barra de direcciones (o en los permisos de la app).',
+      'service-not-allowed': 'Este navegador no permite el reconocimiento de voz aquí. En Android usa Google Chrome; en iPhone, Safari.',
+      'audio-capture': 'No pude usar el micrófono: puede que otra app lo esté usando. Ciérrala e inténtalo de nuevo.',
+      'network': 'El reconocimiento de voz necesita internet y no hubo conexión con el servicio. Inténtalo de nuevo.',
+      'language-not-supported': 'Este dispositivo no tiene el reconocimiento de voz en español. Instálalo en los ajustes de idioma (Google → Voz).'
+    }[e.error];
+    if (why) addMsg(why, 'sys');
+    else if (e.error === 'no-speech' && pttMode) addMsg('No te escuché. Mantén pulsado el micrófono mientras hablas, o tócalo una vez y habla.', 'sys');
   };
   rec.onend = () => {
     listening = false; $('#mic').classList.remove('on'); stopMeter();
@@ -540,7 +554,9 @@ function startListening(ptt) {
   if (!rec) { addMsg('Tu navegador no soporta reconocimiento de voz. Usa Google Chrome o Microsoft Edge.', 'sys'); return; }
   if (listening) return;
   heard = ''; pttMode = ptt;
-  rec.continuous = ptt; // en push-to-talk escucha hasta que sueltes
+  // En el PC, con push-to-talk escucha hasta que sueltes; en celulares el modo continuo falla,
+  // así que ahí termina solo al acabar la frase
+  rec.continuous = ptt && !MOBILE;
   try { rec.start(); } catch {}
 }
 function stopListening() { if (rec && listening) rec.stop(); }
@@ -670,6 +686,8 @@ function frame(t) {
   let target = 0;
   if (meter) { meter.an.getByteFrequencyData(meter.data); let sum = 0; for (const v of meter.data) sum += v; target = sum / meter.data.length / 120; }
   else if (state === 'speaking') { speakLevel += (Math.random() - speakLevel) * 0.2; target = 0.25 + speakLevel * 0.6; }
+  // Celular escuchando (sin medidor de audio): más energía mientras detecta que hablas
+  else if (state === 'listening') { speakLevel += (Math.random() - speakLevel) * 0.2; target = voiceDetected ? 0.3 + speakLevel * 0.5 : 0.06 + speakLevel * 0.08; }
   level += (Math.min(target, 1) - level) * Math.min(1, 0.15 * dt);
 
   const st = stylesOf(state);
@@ -753,7 +771,7 @@ function drawWave(t, st) {
   for (let i = 0; i < bars; i++) {
     let v;
     if (meter) v = meter.data[Math.floor(i * meter.data.length / bars)] / 255;
-    else if (state === 'speaking') v = level * (0.4 + Math.random() * 0.6);
+    else if (state === 'speaking' || state === 'listening') v = level * (0.4 + Math.random() * 0.6);
     else v = 0.04 + Math.abs(Math.sin(t / 800 + i / 3)) * 0.04;
     const h = Math.max(2 * dpr, v * H);
     wctx.rect(i * bw + bw * 0.2, (H - h) / 2, bw * 0.6, h);
