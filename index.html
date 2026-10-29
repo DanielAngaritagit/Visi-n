@@ -832,6 +832,7 @@ function lev(a, b) {
   return d[a.length][b.length];
 }
 const similar = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && a.slice(0, 4) === b.slice(0, 4)) || lev(a, b) <= (Math.max(a.length, b.length) >= 6 ? 2 : 1);
+const PLAY_VERBS = ['pon', 'ponme', 'reproduce', 'reproducir', 'reproduceme', 'toca', 'tocame', 'canta', 'cantame'];
 function findGame(q) {
   q = q.replace(/^(el |la )?juego (de |del )?/, '')
     // Minecraft Java se juega con Prism Launcher; Bedrock es «Minecraft for Windows»
@@ -902,7 +903,14 @@ function localCommand(t) {
   }
 
   // Música (YouTube Music por defecto) y videos (YouTube)
-  m = s.match(/^(?:pon|ponme|reproduce|reproducir|reproduceme|toca|tocame|canta|cantame|quiero escuchar|quiero ver)\s+(.+)$/);
+  // Tolerante al dictado: «repruce …» se entiende como «reproduce …», y cualquier frase que termine en
+  // «en YouTube (Music)» se reproduce aunque el verbo salga mal o no esté
+  m = s.match(/^(?:quiero escuchar|quiero ver)\s+(.+)$/);
+  if (!m) {
+    const [w, ...rest] = s.split(' ');
+    if (rest.length && (PLAY_VERBS.includes(w) || (w.length >= 5 && PLAY_VERBS.some(v => v.length >= 5 && similar(w, v))))) m = [s, rest.join(' ')];
+  }
+  if (!m && /\s+en youtube( music)?$/.test(s) && !/^(busca|buscar|encuentra|abre|abrir)\b/.test(s)) m = [s, s];
   if (m && !/^(el )?modo /.test(m[1])) {
     let q = m[1], music = !/\bvideos?\b/.test(q) && !/^quiero ver/.test(s);
     if (/\s+en youtube music$/.test(q)) { q = q.replace(/\s+en youtube music$/, ''); music = true; }
