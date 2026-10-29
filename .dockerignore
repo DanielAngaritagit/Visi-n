@@ -1,0 +1,14 @@
+.git
+.github
+node_modules
+.env
+.env.*
+*.ps1
+*.bat
+*.log
+puente-*.js
+ventiladores.*
+juegos-extra*.json
+VISION.*
+scripts
+README.md

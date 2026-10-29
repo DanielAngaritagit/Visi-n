@@ -1,0 +1,22 @@
+{
+  "name": "VISIÓN",
+  "short_name": "VISIÓN",
+  "description": "Asistente personal de voz con Claude Code, Gemini y tu Segundo Cerebro.",
+  "lang": "es",
+  "id": "/vision/",
+  "start_url": "/vision/",
+  "scope": "/vision/",
+  "display": "standalone",
+  "background_color": "#07050a",
+  "theme_color": "#07050a",
+  "icons": [
+    { "src": "icon-192.png?v=2", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png?v=2", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png?v=2", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Resumen del día", "short_name": "Resumen", "url": "/vision/?cmd=Resumen", "icons": [{ "src": "icon-192.png?v=2", "sizes": "192x192" }] },
+    { "name": "Plan de hoy", "url": "/vision/?cmd=Plan%20de%20hoy", "icons": [{ "src": "icon-192.png?v=2", "sizes": "192x192" }] },
+    { "name": "Encender ventiladores", "short_name": "Ventiladores", "url": "/vision/?cmd=activa%20los%20ventiladores", "icons": [{ "src": "icon-192.png?v=2", "sizes": "192x192" }] }
+  ]
+}

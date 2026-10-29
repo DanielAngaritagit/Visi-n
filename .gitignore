@@ -1,0 +1,11 @@
+# Dependencias y secretos
+node_modules/
+.env
+.env.*
+!.env.example
+
+# Personal o generado en el PC (no se versiona)
+.obsidian/
+juegos-extra.json
+ventiladores.json
+*.log

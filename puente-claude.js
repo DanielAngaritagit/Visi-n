@@ -1,0 +1,435 @@
+// Puente local de VISIÓN (Jarvis OS): conecta el HUD con Claude Code (tu plan Pro) y con la memoria (vault de Obsidian).
+// Lo mantiene encendido puente-supervisor.js (arranca con Windows). A mano: node puente-claude.js → http://127.0.0.1:8765
+const http = require('http');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const PORT = Number(process.env.VISION_PORT) || 8765;
+const MODEL = process.env.VISION_MODEL || 'sonnet';
+// Solo el HUD servido desde este equipo puede usar el puente
+const ALLOWED = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
+const DOCS = [path.join(os.homedir(), 'OneDrive', 'Documentos'), path.join(os.homedir(), 'Documents')].find(fs.existsSync) || os.homedir();
+const VAULT = process.env.VISION_VAULT || path.join(DOCS, 'SegundoCerebro');
+const LOGS = path.join(VAULT, 'Visión', 'Conversaciones');
+for (const d of ['Diario', 'Visión/Conversaciones', 'Visión/Entregables']) fs.mkdirSync(path.join(VAULT, d), { recursive: true });
+
+// Claude Code trabaja dentro del vault: lee/escribe notas, usa las skills, Gmail y Calendar.
+// Lo que no esté en esta lista queda bloqueado (no hay quien apruebe permisos en modo -p).
+const TOOLS = 'Read,Write,Edit,Glob,Grep,Skill,WebSearch';
+const ALLOWED_TOOLS = [
+  'Read', 'Glob', 'Grep', 'Skill', 'WebSearch', 'Edit(./**)', 'Write(./**)',
+  'mcp__claude_ai_Gmail__search_threads', 'mcp__claude_ai_Gmail__get_thread', 'mcp__claude_ai_Gmail__get_message',
+  'mcp__claude_ai_Gmail__list_labels', 'mcp__claude_ai_Gmail__create_draft',
+  'mcp__claude_ai_Google_Calendar__list_events', 'mcp__claude_ai_Google_Calendar__search_events',
+  'mcp__claude_ai_Google_Calendar__get_event', 'mcp__claude_ai_Google_Calendar__list_calendars',
+  'mcp__claude_ai_Google_Calendar__create_event',
+  // Drive, Docs, Sheets y Slides: leer, crear y editar (sin compartir, borrar ni vaciar)
+  'mcp__claude_ai_Google_Drive__search_files', 'mcp__claude_ai_Google_Drive__list_recent_files',
+  'mcp__claude_ai_Google_Drive__read_file_content', 'mcp__claude_ai_Google_Drive__get_file_metadata',
+  'mcp__claude_ai_Google_Drive__download_file_content', 'mcp__claude_ai_Google_Drive__create_file',
+  'mcp__claude_ai_Google_Drive__update_file', 'mcp__claude_ai_Google_Drive__copy_file',
+  'mcp__claude_ai_Google_Docs__read_doc', 'mcp__claude_ai_Google_Docs__update_doc',
+  'mcp__claude_ai_Google_Sheets__get_spreadsheet', 'mcp__claude_ai_Google_Sheets__get_values',
+  'mcp__claude_ai_Google_Sheets__append_values', 'mcp__claude_ai_Google_Sheets__update_values',
+  'mcp__claude_ai_Google_Sheets__update_formulas', 'mcp__claude_ai_Google_Sheets__insert_dimension',
+  'mcp__claude_ai_Google_Sheets__update_spreadsheet',
+  'mcp__claude_ai_Google_Slides__read_presentation', 'mcp__claude_ai_Google_Slides__read_slide_page',
+  'mcp__claude_ai_Google_Slides__update_presentation'
+];
+
+const today = (offset = 0) => new Date(Date.now() + offset * 864e5).toLocaleDateString('sv');
+
+const SYSTEM = `Responde como VISIÓN, en español. Empieza con 1 o 2 frases que resuman la respuesta, porque se leerán en voz alta; ` +
+  `después desarrolla solo si hace falta (markdown permitido). No narres lo que vas a hacer ("voy a revisar…"): hazlo y responde. ` +
+  `Si recibes una investigación de Gemini, úsala y contrástala con tu criterio; no inventes datos. ` +
+  `Las horas, siempre en formato de 12 horas (por ejemplo «7:45 p. m.»).`;
+const BASE_ARGS = [
+  '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', MODEL,
+  '--append-system-prompt', SYSTEM,
+  '--tools', TOOLS, '--allowedTools', ...ALLOWED_TOOLS,
+  '--no-session-persistence'
+];
+
+// Lee la salida stream-json de Claude Code: texto en vivo (onDelta) y resultado final
+function wireEvents(stream, getPending) {
+  let buf = '';
+  stream.on('data', d => {
+    buf += d;
+    let n;
+    while ((n = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, n); buf = buf.slice(n + 1);
+      let j; try { j = JSON.parse(line); } catch { continue; }
+      const p = getPending();
+      if (!p) continue;
+      const ev = j.type === 'stream_event' ? j.event : null;
+      // Un mensaje nuevo tras usar herramientas reemplaza al texto anterior (la respuesta final es la última)
+      if (ev?.type === 'message_start' && p.hadText) { p.hadText = false; p.onDelta({ reset: true }); }
+      if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta') { p.hadText = true; p.onDelta({ text: ev.delta.text }); }
+      if (j.type === 'result') j.is_error ? p.reject(new Error(j.result || 'Claude devolvió un error.')) : p.resolve(String(j.result || ''));
+    }
+  });
+}
+
+// Claude siempre encendido para las preguntas normales: no hay que arrancarlo ni reconectar Google en cada pregunta.
+// Recuerda la conversación por sí mismo; se reinicia cada 40 mensajes o al borrar la conversación.
+// Para no ocupar ~200 MB de RAM sin motivo, se apaga tras 10 min sin uso y Visión lo despierta (/warm)
+// al abrirse o al tocar el micrófono, así que la respuesta sigue siendo rápida.
+const IDLE_MS = Number(process.env.VISION_IDLE_MIN || 10) * 60000;
+const session = {
+  proc: null, pending: null, count: 0, queue: Promise.resolve(), lastUse: 0,
+  warm() { this.lastUse = Date.now(); if (!this.proc) this.start(); },
+  start() {
+    this.proc = spawn('claude', [...BASE_ARGS, '--input-format', 'stream-json', '--effort', 'low'], { cwd: VAULT, windowsHide: true });
+    this.count = 0;
+    this.proc.stderr.on('data', () => {});
+    this.proc.stdin.on('error', () => {}); // si Claude se cerró, escribirle no debe tumbar el puente
+    this.proc.on('error', () => {});
+    this.proc.on('exit', () => { this.proc = null; this.pending?.reject(new Error('Claude se reinició; inténtalo de nuevo.')); });
+    wireEvents(this.proc.stdout, () => this.pending);
+  },
+  stop() {
+    if (!this.proc) return;
+    const p = this.proc; this.proc = null;
+    p.removeAllListeners('exit'); p.kill();
+    this.pending?.reject(new Error('Claude se reinició; inténtalo de nuevo.'));
+  },
+  ask(content, onDelta) {
+    const run = () => new Promise((resolve, reject) => {
+      this.lastUse = Date.now();
+      if (!this.proc || this.count >= 40) { this.stop(); this.start(); }
+      this.count++;
+      const done = fn => v => { clearTimeout(timer); this.pending = null; fn(v); };
+      const timer = setTimeout(() => { this.stop(); this.pending?.reject(new Error('Claude tardó demasiado en responder.')); }, 300000);
+      this.pending = { onDelta, hadText: false, resolve: done(resolve), reject: done(reject) };
+      this.proc.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+    });
+    const p = this.queue.then(run, run);
+    this.queue = p.catch(() => {});
+    return p;
+  }
+};
+
+setInterval(() => {
+  if (session.proc && !session.pending && Date.now() - session.lastUse > IDLE_MS) {
+    console.log('Claude sin uso por un rato: lo apago para liberar memoria (vuelve solo al abrir Visión).');
+    session.stop();
+  }
+}, 60000).unref();
+
+// Al cerrar la ventana del puente (o con Ctrl+C) se cierra también el Claude siempre encendido, para no dejarlo huérfano.
+// Un error inesperado se registra pero no tumba el puente.
+for (const sig of ['SIGINT', 'SIGHUP', 'SIGBREAK', 'SIGTERM']) process.on(sig, () => { session.stop(); process.exit(0); });
+process.on('exit', () => session.stop());
+process.on('message', m => { if (m === 'stop') { session.stop(); process.exit(0); } }); // pedido del supervisor
+process.on('uncaughtException', e => console.error('Error inesperado (el puente sigue activo):', e.message));
+
+// Trabajo pesado: un Claude aparte con el razonamiento completo (sin "effort low")
+function askOneShot(prompt, onDelta) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('claude', BASE_ARGS, { cwd: VAULT, windowsHide: true });
+    let pending, err = '';
+    const done = fn => v => { clearTimeout(timer); pending = null; fn(v); };
+    const timer = setTimeout(() => { child.kill(); pending?.reject(new Error('Claude tardó demasiado en responder.')); }, 300000);
+    pending = { onDelta, hadText: false, resolve: done(resolve), reject: done(reject) };
+    wireEvents(child.stdout, () => pending);
+    child.stderr.on('data', d => err += d);
+    child.stdin.on('error', () => {});
+    child.on('error', e => pending?.reject(new Error('No pude ejecutar "claude": ' + e.message)));
+    child.on('close', () => pending?.reject(new Error((err || 'Respuesta vacía de Claude.').trim().slice(0, 300))));
+    child.stdin.end(prompt);
+  });
+}
+
+function buildPrompt({ message, context, research, history, deep }) {
+  let prompt = `[${new Date().toLocaleString('es', { hour12: true })}]\n`;
+  if (deep && history?.length > 1) {
+    prompt += `Conversación hasta ahora:\n\n${history.map(m => `${m.role === 'user' ? 'Usuario' : 'Visión'}: ${m.text}`).join('\n\n')}\n\nResponde al último mensaje del usuario.`;
+  } else {
+    // Turnos que este Claude no vio (los respondió Gemini o el modo profundo)
+    if (context) prompt += `Contexto: mientras tanto se habló esto:\n${context}\n\n`;
+    prompt += message;
+  }
+  // Gemini ya buscó en Google: Claude razona sobre esos hallazgos
+  if (research) prompt += `\n\n--- Investigación de Gemini (Google Search) ---\n${research}\n--- Fin de la investigación ---`;
+  return prompt;
+}
+
+// Los conectores de claude.ai (Gmail, Drive…) a veces terminan de cargar después de que Claude empieza:
+// si responde [SIN_CONECTOR], se reintenta un par de veces.
+async function askClaude(req, onDelta) {
+  const prompt = buildPrompt(req);
+  for (let i = 0; ; i++) {
+    const text = req.deep ? await askOneShot(prompt, onDelta) : await session.ask(prompt, onDelta);
+    if (!text.includes('[SIN_CONECTOR]')) return text;
+    onDelta({ reset: true });
+    if (i === 2) return 'No pude conectar con tus servicios de Google. Revisa los conectores en claude.ai e inténtalo de nuevo.';
+    await new Promise(r => setTimeout(r, 3000));
+  }
+}
+
+/* ---------- Datos para el HUD ---------- */
+let lastCpu = os.cpus();
+function cpuPercent() {
+  const now = os.cpus();
+  let idle = 0, total = 0;
+  now.forEach((c, i) => {
+    const a = c.times, b = lastCpu[i]?.times || a;
+    for (const k in a) total += a[k] - b[k];
+    idle += a.idle - b.idle;
+  });
+  lastCpu = now;
+  return total ? Math.round(100 - (idle / total) * 100) : 0;
+}
+
+function recentNotes(limit = 6) {
+  const out = [];
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name.startsWith('.')) continue;
+      const p = path.join(dir, e.name);
+      if (p === LOGS) continue; // el registro automático no cuenta como nota
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith('.md')) out.push({ name: path.relative(VAULT, p).replace(/\\/g, '/'), mtime: fs.statSync(p).mtimeMs });
+    }
+  })(VAULT);
+  return { count: out.length, recent: out.sort((a, b) => b.mtime - a.mtime).slice(0, limit) };
+}
+
+// Recorrer el vault es lo más pesado de /status: se reutiliza el resultado 30 s
+// (o hasta que Claude responda o se registre una conversación, que pueden haber cambiado notas)
+let notesCache = null, notesAt = 0;
+const notesChanged = () => { notesAt = 0; };
+function status() {
+  if (!notesCache || Date.now() - notesAt > 30000) { notesCache = recentNotes(); notesAt = Date.now(); }
+  const notes = notesCache;
+  const dayFile = path.join(VAULT, 'Diario', today() + '.md');
+  return {
+    cpu: cpuPercent(),
+    ram: { used: os.totalmem() - os.freemem(), total: os.totalmem() },
+    uptime: os.uptime(),
+    host: os.hostname(),
+    model: MODEL,
+    vault: { path: VAULT, count: notes.count, recent: notes.recent },
+    today: fs.existsSync(dayFile) ? fs.readFileSync(dayFile, 'utf8') : ''
+  };
+}
+
+// "Si no está en el vault, no pasó": cada intercambio queda registrado
+function logExchange({ user, assistant, by }) {
+  const file = path.join(LOGS, today() + '.md');
+  if (!fs.existsSync(file)) fs.writeFileSync(file, `---\ntags: [vision, conversaciones]\n---\n\n# Conversaciones ${today()}\n`);
+  const hora = new Date().toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit', hour12: true });
+  fs.appendFileSync(file, `\n## ${hora}${by ? ' · ' + by : ''}\n**Tú:** ${user}\n\n**Visión:** ${assistant}\n`);
+}
+
+/* ---------- Acciones en el PC: abrir, juegos, música, multimedia, ventiladores ---------- */
+const run = (cmd, args) => spawn(cmd, args, { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+const openUrl = url => run('rundll32', ['url.dll,FileProtocolHandler', url]);
+// Apps del menú Inicio: las que son un .exe con ruta completa (p. ej. Prism Launcher) se ejecutan directo
+const openApp = appId => /^[a-z]:\\.+\.exe$/i.test(appId)
+  ? spawn(appId, [], { cwd: path.dirname(appId), detached: true, stdio: 'ignore' }).unref()
+  : run('explorer.exe', ['shell:AppsFolder\\' + appId]);
+function powershell(script) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true });
+    let out = '';
+    child.stdout.on('data', d => out += d);
+    child.on('error', reject);
+    child.on('close', () => resolve(out));
+  });
+}
+
+// Juegos instalados: Steam + apps del menú Inicio que parezcan juegos o launchers
+const GAME_RX = /minecraft|prism launcher|roblox player|xbox$|rockstar|fortnite|epic games|league of legends|valorant|riot|genshin|free fire|forza|halo|ea app|ubisoft|battle\.net|gog galaxy|^steam$/i;
+let games = [], gamesAt = 0;
+async function listGames() {
+  if (Date.now() - gamesAt < 300000) return games;
+  const found = new Map();
+  try {
+    const steam = 'C:/Program Files (x86)/Steam';
+    const vdf = fs.readFileSync(path.join(steam, 'steamapps', 'libraryfolders.vdf'), 'utf8');
+    for (const [, lib] of vdf.matchAll(/"path"\s+"([^"]+)"/g)) {
+      const dir = path.join(lib.replace(/\\\\/g, '\\'), 'steamapps');
+      for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+        if (!/^appmanifest_\d+\.acf$/.test(f)) continue;
+        const acf = fs.readFileSync(path.join(dir, f), 'utf8');
+        const name = acf.match(/"name"\s+"([^"]+)"/)?.[1], id = acf.match(/"appid"\s+"(\d+)"/)?.[1];
+        if (name && id && !/redistributable|sdk|proton|runtime/i.test(name)) found.set(name.replace(/[®™]/g, '').trim(), { url: 'steam://rungameid/' + id });
+      }
+    }
+  } catch {}
+  try {
+    const apps = JSON.parse(await powershell('[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ConvertTo-Json -Compress') || '[]');
+    for (const a of [].concat(apps)) {
+      const name = a.Name.replace(/[®™]/g, '').trim();
+      if (found.has(name)) continue;
+      if (a.AppID.startsWith('steam://')) found.set(name, { url: a.AppID });
+      else if (GAME_RX.test(name) && !/studio/i.test(name)) found.set(name, { app: a.AppID });
+    }
+  } catch {}
+  // Juegos agregados a mano (juegos-extra.json): solo .exe que existan
+  try {
+    const extra = JSON.parse(fs.readFileSync(path.join(__dirname, 'juegos-extra.json'), 'utf8'));
+    for (const g of extra) if (g.name && /\.exe$/i.test(g.path) && fs.existsSync(g.path)) found.set(g.name, { app: g.path });
+  } catch {}
+  games = [...found].map(([name, t], i) => ({ id: String(i), name, ...t })).sort((a, b) => a.name.localeCompare(b.name));
+  gamesAt = Date.now();
+  return games;
+}
+
+// Ventiladores (Cooler Boost): ventiladores.ps1 cambia solo el bit 7 del registro 0x98 del controlador MSI.
+// Necesita administrador: si el usuario instaló las tareas (instalar-ventiladores.bat) se usan sin aviso;
+// si no, Windows pide confirmación (UAC) cada vez.
+const FAN_TASKS = { on: 'Ventiladores-encender', off: 'Ventiladores-apagar' };
+const FAN_TASK_FILE = path.join(process.env.ProgramData || 'C:\\ProgramData', 'Vision', 'ventiladores.json');
+const FAN_LOCAL_FILE = path.join(__dirname, 'ventiladores.json');
+let fanState = null;
+const exitCode = (cmd, args) => new Promise(res => spawn(cmd, args, { windowsHide: true }).on('close', res).on('error', () => res(-1)));
+const mtime = f => fs.existsSync(f) ? fs.statSync(f).mtimeMs : 0;
+function readFanFile(f) {
+  try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
+}
+async function fans(mode) {
+  if (mode === 'toggle') mode = fanState?.on ? 'off' : 'on';
+  if (!FAN_TASKS[mode]) throw new Error('Modo de ventiladores desconocido.');
+  let file = FAN_TASK_FILE, before = mtime(file), result = null;
+  if (await exitCode('schtasks', ['/run', '/tn', '\\Vision\\' + FAN_TASKS[mode]]) === 0) {
+    for (let i = 0; i < 40 && !result; i++) {
+      await new Promise(r => setTimeout(r, 200));
+      if (mtime(file) > before) result = readFanFile(file);
+    }
+  } else {
+    file = FAN_LOCAL_FILE; before = mtime(file);
+    const script = path.join(__dirname, 'ventiladores.ps1').replace(/'/g, "''");
+    const code = await exitCode('powershell', ['-NoProfile', '-Command',
+      `try { Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File "${script}" -Mode ${mode}'; exit 0 } catch { exit 5 }`]);
+    if (code === 5) throw new Error('Cancelaste el permiso de Windows; no toqué los ventiladores.');
+    if (mtime(file) > before) result = readFanFile(file);
+  }
+  if (!result) throw new Error('El control de ventiladores no respondió.');
+  if (!result.ok) throw new Error('No pude controlar los ventiladores: ' + result.error);
+  fanState = result;
+  return result;
+}
+
+// Búsqueda en YouTube sin clave de API: toma el primer video de la página de resultados
+async function youtubeFirst(q) {
+  const r = await fetch('https://www.youtube.com/results?hl=es&search_query=' + encodeURIComponent(q), {
+    headers: { 'Accept-Language': 'es-ES,es;q=0.9', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36' }
+  });
+  const m = (await r.text()).match(/"videoRenderer":\{"videoId":"([\w-]{11})"[\s\S]*?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"/);
+  if (!m) throw new Error('No encontré resultados en YouTube.');
+  return { id: m[1], title: JSON.parse(`"${m[2]}"`) };
+}
+
+// Teclas multimedia de Windows (controlan YouTube, YouTube Music, Spotify…)
+const MEDIA_KEYS = { playpause: 0xB3, next: 0xB0, prev: 0xB1, volup: 0xAF, voldown: 0xAE, mute: 0xAD };
+function mediaKey(key) {
+  const vk = MEDIA_KEYS[key];
+  if (!vk) throw new Error('Tecla desconocida.');
+  const times = key === 'volup' || key === 'voldown' ? 5 : 1;
+  return powershell(`$s='[DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, UIntPtr e);'; ` +
+    `Add-Type -Namespace V -Name K -MemberDefinition $s; 1..${times} | % { [V.K]::keybd_event(${vk},0,0,[UIntPtr]::Zero); [V.K]::keybd_event(${vk},0,2,[UIntPtr]::Zero) }`);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', d => { body += d; if (body.length > 400000) req.destroy(); });
+    req.on('end', () => { try { resolve(JSON.parse(body || '{}')); } catch (e) { reject(e); } });
+  });
+}
+
+http.createServer(async (req, res) => {
+  const origin = req.headers.origin || '';
+  if (!ALLOWED.test(origin)) { res.writeHead(403).end(); return; }
+  res.setHeader('Access-Control-Allow-Origin', origin);
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
+
+  try {
+    if (req.method === 'GET' && req.url === '/ping') return res.writeHead(200).end('"ok"');
+    if (req.method === 'GET' && req.url === '/status') return res.writeHead(200).end(JSON.stringify(status()));
+    if (req.method === 'POST' && req.url === '/log') {
+      logExchange(await readBody(req));
+      notesChanged();
+      return res.writeHead(200).end('"ok"');
+    }
+    if (req.method === 'GET' && req.url === '/games') {
+      return res.writeHead(200).end(JSON.stringify((await listGames()).map(({ id, name }) => ({ id, name }))));
+    }
+    if (req.method === 'POST' && req.url === '/launch') {
+      const { id } = await readBody(req);
+      const g = (await listGames()).find(g => g.id === String(id));
+      if (!g) return res.writeHead(404).end(JSON.stringify({ error: 'Juego no encontrado.' }));
+      g.url ? openUrl(g.url) : openApp(g.app);
+      return res.writeHead(200).end(JSON.stringify({ name: g.name }));
+    }
+    if (req.method === 'POST' && req.url === '/play') {
+      const { q, music } = await readBody(req);
+      const v = await youtubeFirst(String(q || ''));
+      openUrl((music ? 'https://music.youtube.com/watch?v=' : 'https://www.youtube.com/watch?v=') + v.id);
+      return res.writeHead(200).end(JSON.stringify(v));
+    }
+    if (req.method === 'POST' && req.url === '/media') {
+      await mediaKey((await readBody(req)).key);
+      return res.writeHead(200).end('"ok"');
+    }
+    if (req.method === 'POST' && req.url === '/fans') {
+      const r = await fans(String((await readBody(req)).mode || 'toggle'));
+      return res.writeHead(200).end(JSON.stringify({ on: r.on }));
+    }
+    if (req.method === 'POST' && req.url === '/open') {
+      const { url } = await readBody(req);
+      // Solo enlaces web y de Obsidian: nada de rutas a programas o archivos
+      if (!/^(https:\/\/|obsidian:\/\/)/.test(String(url))) return res.writeHead(400).end(JSON.stringify({ error: 'Enlace no permitido.' }));
+      openUrl(String(url));
+      return res.writeHead(200).end('"ok"');
+    }
+    if (req.method === 'POST' && req.url === '/restart') {
+      // El supervisor lo vuelve a levantar enseguida
+      if (process.send) process.send('restart');
+      res.writeHead(200).end('"ok"');
+      return setTimeout(() => process.exit(0), 200);
+    }
+    if (req.method === 'POST' && req.url === '/warm') {
+      session.warm();
+      return res.writeHead(200).end('"ok"');
+    }
+    if (req.method === 'POST' && req.url === '/reset') {
+      session.stop(); session.start();
+      return res.writeHead(200).end('"ok"');
+    }
+    if (req.method === 'POST' && req.url === '/chat') {
+      // Respuesta en vivo: una línea JSON por fragmento ({text} / {reset}) y al final {done, text} o {error}
+      const body = await readBody(req);
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
+      const send = o => res.write(JSON.stringify(o) + '\n');
+      try {
+        const text = await askClaude({
+          message: String(body.message || ''), context: body.context ? String(body.context) : '',
+          research: body.research ? String(body.research) : '', history: body.history, deep: !!body.deep
+        }, send);
+        send({ done: true, text });
+      } catch (e) { send({ error: e.message }); }
+      notesChanged();
+      return res.end();
+    }
+    res.writeHead(404).end('{}');
+  } catch (e) {
+    if (!res.headersSent) res.writeHead(500);
+    res.end(JSON.stringify({ error: e.message }));
+  }
+}).on('error', e => {
+  console.error(e.code === 'EADDRINUSE' ? `El puerto ${PORT} ya está en uso: probablemente el puente ya está abierto en otra ventana.` : e.message);
+  session.stop(); process.exit(1);
+}).listen(PORT, '127.0.0.1', () => {
+  console.log(`Puente de VISIÓN activo en http://127.0.0.1:${PORT} (modelo: ${MODEL})`);
+  console.log(`Memoria (vault): ${VAULT}`);
+  console.log('Deja esta ventana abierta mientras usas VISIÓN.');
+});
