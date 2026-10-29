@@ -994,8 +994,12 @@ function localCommand(t, retry = false) {
   let m = s.match(/^(?:abre|abrir|abreme|inicia|iniciar|lanza|juega|jugar|vamos a jugar|quiero jugar)\s+(?:a |al |el |la )?(.+)$/);
   if (m && !SITES[m[1]] && !/^(obsidian|el vault|vault|memoria|mi memoria|cerebro|mi cerebro|segundo cerebro|mi segundo cerebro)$/.test(m[1])) {
     // «… en el celular» abre el juego en el celular; sin decirlo, en el PC
-    const onPhone = /\s+en (el |mi )?(celular|telefono|movil)$/.test(m[1]);
-    const name = m[1].replace(/\s+en (el |mi )?(celular|telefono|movil|pc|computador|computadora|portatil|laptop)$/, '');
+    // «… como administrador» (o «como admin», «en modo administrador», «con permisos de administrador»)
+    const ADMIN_RX = /\s+(como|en modo|con permisos de|modo) (de )?admin(istrador)?\b/;
+    const admin = ADMIN_RX.test(m[1]);
+    const target = m[1].replace(ADMIN_RX, '');
+    const onPhone = /\s+en (el |mi )?(celular|telefono|movil)$/.test(target);
+    const name = target.replace(/\s+en (el |mi )?(celular|telefono|movil|pc|computador|computadora|portatil|laptop)$/, '');
     const phoneGame = PHONE_GAMES.find(p => p.rx.test(name));
     if (onPhone) {
       if (!MOBILE) return 'Para abrirlo en el celular, pídemelo desde el celular.';
@@ -1006,6 +1010,8 @@ function localCommand(t, retry = false) {
     // agregado después), se vuelve a pedir antes de decidir (una vez por pedido y como mucho cada 30 s)
     const g = findGame(name);
     if (!g && bridgeUp && !retry && Date.now() - gamesLoadedAt > 30000) return loadGames().then(() => localCommand(t, true));
+    if (g && admin) return post('/launch', { id: g.id, admin: true }).then(r =>
+      `Abriendo ${r.name} como administrador. Acepta el aviso de Windows en tu PC${CLOUD ? ' (solo se puede aceptar frente a la pantalla)' : ''}.`);
     if (g) return post('/launch', { id: g.id }).then(r => g.tipo === 'programa' ? `Abriendo ${r.name} en tu PC.` : `Iniciando ${r.name} en tu PC. Que te diviertas.`);
     // No está en el PC (o el PC está apagado) y lo pides desde el celular: se abre en el celular
     if (phoneGame && MOBILE) return openPhoneApp(phoneGame);

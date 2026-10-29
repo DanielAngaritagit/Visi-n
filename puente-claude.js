@@ -318,6 +318,32 @@ async function fans(mode) {
   return result;
 }
 
+// Abrir como administrador: Windows siempre pide confirmación con su aviso (UAC) en el PC, así que nadie
+// puede elevar un programa a distancia sin que alguien acepte frente a la pantalla. Hace falta la ruta del
+// .exe: las del menú Inicio vienen como {carpeta conocida}\ruta, y algunas apps se ubican por nombre.
+const SYS = process.env.SystemRoot || 'C:\\Windows';
+const KNOWN_FOLDERS = {
+  '1AC14E77-02E7-4E5D-B744-2EB1AE5198B7': path.join(SYS, 'System32'),
+  'D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27': path.join(SYS, 'SysWOW64'),
+  '6D809377-6AF0-444B-8957-A3773F02200E': process.env.ProgramW6432 || process.env.ProgramFiles || 'C:\\Program Files',
+  '7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E': process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+  'F38BF404-1D43-42F2-9305-67DE0B28FC23': SYS
+};
+const KNOWN_EXES = {
+  'Visual Studio Code': [path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Microsoft VS Code', 'Code.exe'), 'C:\\Program Files\\Microsoft VS Code\\Code.exe'],
+  'Google Chrome': ['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'],
+  'Administrador de Hyper-V': [path.join(SYS, 'System32', 'virtmgmt.msc')]
+};
+function exePath(g) {
+  if (!g.app) return null; // juegos de Steam: se abren con su enlace
+  if (/^[a-z]:\\.+\.exe$/i.test(g.app)) return g.app;
+  const m = g.app.match(/^\{([0-9A-F-]{36})\}\\(.+\.exe)$/i);
+  if (m && KNOWN_FOLDERS[m[1].toUpperCase()]) return path.join(KNOWN_FOLDERS[m[1].toUpperCase()], m[2]);
+  return (KNOWN_EXES[g.name] || []).find(p => fs.existsSync(p)) || null;
+}
+const openAsAdmin = file => run('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command',
+  `Start-Process -FilePath '${file.replace(/'/g, "''")}' -Verb RunAs`]);
+
 // Búsqueda en YouTube sin clave de API: toma el primer video de la página de resultados
 async function youtubeFirst(q) {
   const r = await fetch('https://www.youtube.com/results?hl=es&search_query=' + encodeURIComponent(q), {
@@ -367,9 +393,15 @@ http.createServer(async (req, res) => {
       return res.writeHead(200).end(JSON.stringify((await listGames()).map(({ id, name, tipo }) => ({ id, name, tipo }))));
     }
     if (req.method === 'POST' && req.url === '/launch') {
-      const { id } = await readBody(req);
+      const { id, admin } = await readBody(req);
       const g = (await listGames()).find(g => g.id === String(id));
       if (!g) return res.writeHead(404).end(JSON.stringify({ error: 'Juego no encontrado.' }));
+      if (admin) {
+        const exe = exePath(g);
+        if (!exe) return res.writeHead(400).end(JSON.stringify({ error: `No sé abrir ${g.name} como administrador.` }));
+        openAsAdmin(exe);
+        return res.writeHead(200).end(JSON.stringify({ name: g.name, admin: true }));
+      }
       g.url ? openUrl(g.url) : openApp(g.app);
       return res.writeHead(200).end(JSON.stringify({ name: g.name }));
     }
