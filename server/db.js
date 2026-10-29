@@ -36,10 +36,19 @@ async function init() {
     return;
   }
   const { Pool } = require('pg');
+  // pg ya trata sslmode=require como verify-full (certificado verificado); se escribe explícito para que
+  // quede claro y no aparezca el aviso de seguridad en cada arranque
+  const connectionString = env.DATABASE_URL.replace(/sslmode=(require|prefer|verify-ca)\b/, 'sslmode=verify-full');
   // Neon suspende la base cuando no se usa: pocas conexiones y que se cierren solas
-  pool = new Pool({ connectionString: env.DATABASE_URL, max: 3, idleTimeoutMillis: 30000, connectionTimeoutMillis: 15000 });
+  pool = new Pool({ connectionString, max: 3, idleTimeoutMillis: 30000, connectionTimeoutMillis: 15000 });
   pool.on('error', e => console.error('Error de conexión con Neon:', e.message));
-  await pool.query(SCHEMA);
+  try {
+    await pool.query(SCHEMA);
+  } catch (e) {
+    if (e.code === 'ENOTFOUND') throw new Error(`no existe el servidor «${e.hostname}». Revisa que DATABASE_URL esté completa (las de Neon terminan en .neon.tech).`);
+    if (e.code === '28P01') throw new Error('Neon rechazó el usuario o la contraseña de DATABASE_URL.');
+    throw e;
+  }
   console.log('Conectado a Neon.');
 }
 
