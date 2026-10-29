@@ -338,9 +338,9 @@
       </select>
     </div>
     <div class="field" id="keyField">
-      <label for="apiKey">Clave API de Gemini (búsquedas e investigación)</label>
+      <label for="apiKey" id="keyLabel">Clave API de Gemini (búsquedas e investigación)</label>
       <input id="apiKey" type="password" placeholder="AIza…">
-      <small>Gratis en <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Se guarda solo en este navegador.</small>
+      <small id="keyHint">Gratis en <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Se guarda solo en este navegador.</small>
     </div>
     <div class="field" id="modelField">
       <label for="geminiModel">Modelo de Gemini</label>
@@ -1039,7 +1039,7 @@ async function askGeminiOnce({ search = false, system = SYSTEM, model = cfg.gemi
     systemInstruction: { parts: [{ text: system }] },
     contents: history.map(h => ({ role: h.role === 'user' ? 'user' : 'model', parts: [{ text: h.text }] })),
     ...(search && { tools: [{ google_search: {} }] })
-  }, CLOUD && serverGemini ? '' : cfg.apiKey);
+  }); // con clave propia en Ajustes se usa esa; si no, en la nube la del servidor
   const j = await r.json();
   if (!r.ok) throw new Error(j.error?.message || 'Error de Gemini');
   const c = j.candidates?.[0];
@@ -1169,6 +1169,8 @@ function renderToday(note) {
   }).join('')}</ul>`;
   $('#todayBody').innerHTML = html;
 }
+// En la nube se avisa cuando el PC se conecta o se desconecta (null = todavía no se sabe)
+let pcSeen = null;
 function light(id, cls, val) { $('#' + id).className = 'light ' + cls; $('#' + id.replace('Light', 'Val')).textContent = val; }
 async function refreshStatus() {
   const gem = cfg.provider === 'none' ? ['', 'apagado'] : !hasGemini() ? ['warn', 'sin clave'] : CLOUD && serverGemini ? ['ok', 'servidor'] : ['ok', 'listo'];
@@ -1177,6 +1179,8 @@ async function refreshStatus() {
     const r = await fetch(BRIDGE + '/status');
     if (!r.ok) throw new Error();
     const s = await r.json();
+    if (CLOUD && pcSeen === false) addMsg(`Tu PC (${s.host}) se conectó: Claude, tu cerebro, los juegos y los ventiladores ya están disponibles.`, 'sys');
+    pcSeen = true;
     bridgeUp = true;
     $('#host').textContent = s.host;
     $('#cpuBar').style.width = s.cpu + '%'; $('#cpuVal').textContent = s.cpu + '%';
@@ -1191,6 +1195,8 @@ async function refreshStatus() {
     renderToday(s.today);
     if (!games.length) loadGames();
   } catch {
+    if (CLOUD && pcSeen === true) addMsg('Tu PC se desconectó. Mientras tanto responde Gemini.', 'sys');
+    pcSeen = false;
     bridgeUp = false;
     light('claudeLight', 'off', CLOUD ? 'PC apagado' : 'apagado');
     light('vaultLight', 'off', CLOUD ? 'PC apagado' : 'sin puente');
@@ -1313,6 +1319,10 @@ async function cloudInit() {
   if (!r?.ok) return;
   const yo = await r.json();
   serverGemini = yo.gemini;
+  if (serverGemini) {
+    $('#keyLabel').textContent = 'Clave API de Gemini (opcional)';
+    $('#keyHint').textContent = 'No hace falta: el servidor ya tiene una clave. Si pones una aquí, este navegador usará la tuya.';
+  }
   $('#accountField').hidden = false;
   $('#accountInfo').textContent = `${yo.email} · ${yo.pc ? 'PC conectado: ' + yo.pc.host : 'PC desconectado'}${yo.neon ? '' : ' · sin base de datos'}`;
   const saved = await fetch('/api/ajustes').then(x => x.ok ? x.json() : {}).catch(() => ({}));
