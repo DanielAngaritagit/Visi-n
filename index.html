@@ -1288,7 +1288,8 @@ async function loadGeminiModels() {
 $('#openSettings').onclick = () => {
   $('#userName').value = cfg.name; $('#provider').value = cfg.provider; $('#apiKey').value = cfg.apiKey;
   $('#handsfree').checked = cfg.handsfree; if (cfg.voice) $('#voice').value = cfg.voice;
-  syncKeyField(); loadGeminiModels(); dlg.showModal();
+  // En la nube primero hay que saber si el servidor tiene clave de Gemini (en celular puede tardar)
+  syncKeyField(); cloudReady.then(loadGeminiModels); dlg.showModal();
 };
 $('#provider').onchange = syncKeyField;
 $('#apiKey').onchange = loadGeminiModels;
@@ -1357,7 +1358,8 @@ async function cloudInit() {
 
 /* ---------- Arranque ---------- */
 setState('idle'); setDeep(false);
-cloudInit().then(refreshStatus).then(() => {
+const cloudReady = cloudInit().catch(() => {});
+cloudReady.then(refreshStatus).then(() => {
   warm(); // Claude se prepara mientras miras la pantalla
   addMsg('Sistemas en línea. Mantén Espacio o el orbe para hablar. Prueba: «Resumen», «Plan de hoy», «anota que…» o «busca gatos en TikTok».', 'sys');
   if (!bridgeUp && cfg.provider === 'team') addMsg(needBridge + (CLOUD ? ' Mientras tanto responde Gemini.' : ''), 'sys');
