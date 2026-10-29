@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>VISIÓN</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#07050a">
+<link rel="icon" href="vision-icono.ico?v=2" sizes="any">
+<link rel="apple-touch-icon" href="icon-192.png?v=2">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root { --bg: #07050a; --panel: #100c16; --line: rgba(157, 92, 255, 0.3); --accent: #ff4d6d; --text: #ede6f7; --muted: #a99cbd; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    min-height: 100vh; display: grid; place-items: center; padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
+    background: var(--bg) radial-gradient(ellipse at 50% 0%, rgba(157, 92, 255, 0.14), transparent 60%);
+    color: var(--text); font-family: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  }
+  main { width: min(100%, 24rem); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 2rem 1.5rem; text-align: center; display: grid; gap: 1.25rem; justify-items: center; }
+  img { width: 96px; height: 96px; border-radius: 22px; }
+  h1 { font-family: "Instrument Serif", Georgia, serif; font-weight: 400; font-size: 2.4rem; margin: 0; letter-spacing: 0.08em; }
+  h1 em { color: var(--accent); }
+  p { margin: 0; color: var(--muted); font-size: 0.85rem; line-height: 1.6; }
+  #error { color: var(--accent); min-height: 1.2em; font-size: 0.8rem; }
+  .g_id_signin { min-height: 44px; }
+</style>
+</head>
+<body>
+<main>
+  <img src="icon-192.png?v=2" alt="">
+  <h1>VISI<em>Ó</em>N</h1>
+  <p>Tu asistente personal. Inicia sesión con tu cuenta de Google para continuar.</p>
+  <div id="g_id_onload" data-client_id="{{GOOGLE_CLIENT_ID}}" data-callback="onGoogle" data-auto_prompt="false" data-ux_mode="popup"></div>
+  <div class="g_id_signin" data-type="standard" data-theme="filled_black" data-size="large" data-shape="pill" data-text="signin_with" data-locale="es"></div>
+  <div id="error" role="alert"></div>
+</main>
+<script>
+  // «Acceder con Google» entrega un ID token; el servidor lo verifica y abre la sesión
+  async function onGoogle(r) {
+    const err = document.getElementById('error');
+    err.textContent = 'Verificando…';
+    try {
+      const res = await fetch('/api/sesion', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credential: r.credential }) });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error);
+      location.replace('/vision/');
+    } catch (e) { err.textContent = e.message || 'No se pudo iniciar sesión.'; }
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+<script src="https://accounts.google.com/gsi/client" async></script>
+</body>
+</html>

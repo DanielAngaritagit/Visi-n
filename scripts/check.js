@@ -14,7 +14,10 @@ const checkSyntax = (file, label = file) => {
 };
 
 console.log('JavaScript');
-for (const f of ['puente-claude.js', 'puente-supervisor.js', 'sw.js', 'server/index.js', 'scripts/check.js']) checkSyntax(path.join(root, f), f);
+for (const f of ['puente-claude.js', 'puente-supervisor.js', 'sw.js', 'server/index.js', 'server/env.js', 'server/db.js', 'server/auth.js', 'scripts/check.js']) checkSyntax(path.join(root, f), f);
+
+const login = fs.readFileSync(path.join(root, 'acceso.html'), 'utf8');
+login.includes('{{GOOGLE_CLIENT_ID}}') ? ok('acceso.html tiene el lugar para el ID de cliente') : bad('acceso.html perdió {{GOOGLE_CLIENT_ID}}');
 
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const inline = html.match(/<script>([\s\S]*)<\/script>/);
