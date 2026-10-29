@@ -920,16 +920,16 @@ function showFans(on) {
   $('#fanVal').textContent = on ? 'máximo' : 'normal';
   $('#fanCmd').textContent = on ? 'Cooler Boost · ON' : 'Cooler Boost · OFF';
 }
-// Juegos que también existen como app de celular (Android: paquete; si no está instalada, abre la Play Store)
+// Juegos que también existen como app de celular. Chrome en Android solo abre una app por un enlace que
+// ella acepte (no basta el paquete: sin enlace manda a la Play Store), así que cada juego lleva su esquema
+// propio (minecraft://, roblox://). Si la app no está instalada, entonces sí abre la Play Store.
 const PHONE_GAMES = [
-  { name: 'Minecraft', rx: /\bminecraft\b/, android: 'com.mojang.minecraftpe' },
-  { name: 'Roblox', rx: /\broblox\b/, android: 'com.roblox.client' },
-  { name: 'Call of Duty Mobile', rx: /\b(call of duty|cod|warzone)\b/, android: 'com.activision.callofduty.shooter' },
-  { name: 'Free Fire', rx: /\bfree ?fire\b/, android: 'com.dts.freefireth' }
+  { name: 'Minecraft', rx: /\bminecraft\b/, android: 'com.mojang.minecraftpe', scheme: 'minecraft' },
+  { name: 'Roblox', rx: /\broblox\b/, android: 'com.roblox.client', scheme: 'roblox' }
 ];
 function openPhoneApp(app) {
-  if (!/Android/i.test(navigator.userAgent)) return addMsg(`En iPhone ábrelo desde la pantalla de inicio: Apple no deja que una página abra juegos.`, 'sys');
-  const intent = `intent://#Intent;package=${app.android};end`;
+  if (!/Android/i.test(navigator.userAgent)) { location.href = `${app.scheme}://`; return; } // iPhone: el mismo esquema
+  const intent = `intent://#Intent;scheme=${app.scheme};package=${app.android};end`;
   location.href = intent;
   addMsg(`¿No se abrió? <a href="${esc(intent)}">Toca aquí para abrir ${esc(app.name)}</a>.`, 'sys', true);
 }
