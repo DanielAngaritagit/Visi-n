@@ -27,6 +27,17 @@ CREATE TABLE IF NOT EXISTS conversaciones (
 CREATE INDEX IF NOT EXISTS conversaciones_email_creada ON conversaciones (email, creada DESC);
 `;
 
+// Para diagnosticar una DATABASE_URL mal pegada sin mostrar la contraseña
+function describeUrl(url) {
+  const times = (url.match(/postgres(ql)?:\/\//g) || []).length;
+  const masked = url.replace(/(:\/\/[^:/@]+:)[^@]*@/g, '$1****@');
+  const notes = [];
+  if (times !== 1) notes.push(`aparece ${times} veces «postgresql://»: hay ${times > 1 ? 'dos direcciones pegadas juntas' : 'que empezar con postgresql://'}`);
+  if (/\s/.test(url)) notes.push('tiene espacios o saltos de línea');
+  if (/^['"]|['"]$/.test(url)) notes.push('tiene comillas al inicio o al final (no van)');
+  return `${masked} (${url.length} caracteres)${notes.length ? ' → ' + notes.join('; ') : ''}`;
+}
+
 let pool = null;
 const mem = { sesiones: new Map(), ajustes: new Map(), conversaciones: [] };
 
@@ -45,7 +56,7 @@ async function init() {
   try {
     await pool.query(SCHEMA);
   } catch (e) {
-    if (e.code === 'ENOTFOUND') throw new Error(`no existe el servidor «${e.hostname}». Revisa que DATABASE_URL esté completa (las de Neon terminan en .neon.tech).`);
+    if (e.code === 'ENOTFOUND') throw new Error(`no existe el servidor «${e.hostname}». Revisa que DATABASE_URL esté completa (las de Neon terminan en .neon.tech).\n  DATABASE_URL leída (sin contraseña): ${describeUrl(env.DATABASE_URL)}`);
     if (e.code === '28P01') throw new Error('Neon rechazó el usuario o la contraseña de DATABASE_URL.');
     throw e;
   }
