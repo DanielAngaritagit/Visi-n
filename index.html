@@ -890,6 +890,8 @@ function findGame(q) {
     // Minecraft Java se juega con Prism Launcher; Bedrock es «Minecraft for Windows»
     .replace(/^.*\b(java|pris|prisma|prism)\b.*$/, 'prism launcher')
     .replace(/^.*\b(bedrock|minecraft (for |para )?windows)\b.*$/, 'minecraft for windows')
+    // «Minecraft» a secas es Bedrock (el Minecraft Launcher oficial manda a la Microsoft Store)
+    .replace(/^minecraft$/, 'minecraft for windows')
     // Warzone, Black Ops y Modern Warfare se abren desde Call of Duty en Steam
     .replace(/\b(cod|warzone|guarzon|war zone|black ops|bo[67]|modern warfare|mw[23])\b.*$/, 'call of duty')
     .replace(/\b(rdr2?|red dead 2)\b/, 'red dead redemption 2')
