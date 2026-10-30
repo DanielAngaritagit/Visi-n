@@ -38,6 +38,8 @@ jobs:
           test "$(code -X POST -H 'Content-Type: application/json' -d '{}' http://localhost:3000/api/gemini)" = "401"
           test "$(code 'http://localhost:3000/api/youtube?q=prueba')" = "401"
           test "$(code 'http://localhost:3000/api/cerebro/contexto?q=prueba')" = "401"
+          test "$(code http://localhost:3000/api/dispositivos)" = "401"
+          test "$(code -H 'Authorization: Bearer tokenfalsotokenfalsotokenfalso' http://localhost:3000/api/yo)" = "401"
           test "$(code -X POST -H 'Content-Type: application/json' -d '{"texto":"x"}' http://localhost:3000/api/cerebro/pendiente)" = "401"
           test "$(code -X POST -H 'Content-Type: application/json' -d '{"credential":"falso"}' http://localhost:3000/api/sesion)" = "401"
           test "$(code -X POST -H 'Origin: https://otro-sitio.com' http://localhost:3000/api/sesion)" = "403"

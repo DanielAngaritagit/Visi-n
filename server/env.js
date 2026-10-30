@@ -15,6 +15,8 @@ const env = {
   PORT: Number(process.env.PORT) || 3000,
   DATABASE_URL: process.env.DATABASE_URL || '',
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
+  // ID del cliente OAuth «App de escritorio» (la app de Windows inicia sesión con él; Android usa el web)
+  GOOGLE_DESKTOP_CLIENT_ID: process.env.GOOGLE_DESKTOP_CLIENT_ID || '',
   // Solo este correo puede entrar (en minúsculas)
   ALLOWED_EMAIL: (process.env.ALLOWED_EMAIL || '').trim().toLowerCase(),
   SESSION_DAYS: Number(process.env.SESSION_DAYS) || 30,

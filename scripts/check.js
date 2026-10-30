@@ -14,7 +14,7 @@ const checkSyntax = (file, label = file) => {
 };
 
 console.log('JavaScript');
-for (const f of ['puente-claude.js', 'puente-supervisor.js', 'agente-nube.js', 'sw.js', 'server/index.js', 'server/env.js', 'server/db.js', 'server/auth.js', 'server/agente.js', 'server/servicios.js', 'scripts/check.js']) checkSyntax(path.join(root, f), f);
+for (const f of ['puente-claude.js', 'puente-supervisor.js', 'agente-nube.js', 'sw.js', 'server/index.js', 'server/env.js', 'server/db.js', 'server/auth.js', 'server/agente.js', 'server/servicios.js', 'server/dispositivos.js', 'scripts/check.js']) checkSyntax(path.join(root, f), f);
 
 // El servidor y el agente deben aceptar exactamente las mismas acciones del PC
 const allowed = f => (fs.readFileSync(path.join(root, f), 'utf8').match(/const ALLOWED = new Set\(\[([\s\S]*?)\]\)/) || [, ''])[1].replace(/\s+/g, ' ').trim();

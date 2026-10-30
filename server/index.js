@@ -8,6 +8,7 @@ const env = require('./env');
 const db = require('./db');
 const auth = require('./auth');
 const agente = require('./agente');
+const dispositivos = require('./dispositivos');
 const servicios = require('./servicios');
 
 const ROOT = path.join(__dirname, '..');
@@ -76,8 +77,10 @@ async function api(req, res, pathname) {
   if (pathname === '/api/sesion' && req.method === 'POST') {
     if (tooMany(req)) return json(res, 429, { error: 'Demasiados intentos; espera un minuto.' });
     try {
-      const { credential } = await readJson(req);
-      const { email, setCookie } = await auth.login(credential, req.headers['user-agent']);
+      const { credential, app } = await readJson(req);
+      const { email, token, setCookie } = await auth.login(credential, req.headers['user-agent']);
+      // Apps nativas: el token va en la respuesta (no usan cookies); el navegador, solo cookie
+      if (app === true) return json(res, 200, { email, token, dias: env.SESSION_DAYS });
       return json(res, 200, { email }, { 'Set-Cookie': setCookie });
     } catch (e) {
       return json(res, 401, { error: e.message });
@@ -93,6 +96,8 @@ async function api(req, res, pathname) {
   if (pathname === '/api/yo' && req.method === 'GET') {
     return json(res, 200, { email, neon: db.usingNeon(), gemini: !!env.GEMINI_API_KEY, pc: agente.status(), cerebro: await db.brainStats() });
   }
+
+  if (pathname === '/api/dispositivos' && req.method === 'GET') return json(res, 200, dispositivos.list(email));
 
   // Copia del Segundo Cerebro: notas relacionadas con una pregunta (para responder con el PC apagado)
   if (pathname === '/api/cerebro/contexto' && req.method === 'GET') {
@@ -178,9 +183,11 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// El agente del PC se conecta por WebSocket en /agente
+// WebSocket: el agente del PC en /agente; tus dispositivos (escritorio, Android, web) en /dispositivos
 server.on('upgrade', (req, socket, head) => {
-  if (new URL(req.url, 'http://localhost').pathname === '/agente') agente.handleUpgrade(req, socket, head);
+  const { pathname } = new URL(req.url, 'http://localhost');
+  if (pathname === '/agente') agente.handleUpgrade(req, socket, head);
+  else if (pathname === '/dispositivos') dispositivos.handleUpgrade(req, socket, head).catch(() => socket.destroy());
   else socket.destroy();
 });
 

@@ -14,7 +14,9 @@ async function verifyGoogle(credential) {
   const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(credential), { signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error('Google no validó el inicio de sesión.');
   const t = await r.json();
-  if (t.aud !== env.GOOGLE_CLIENT_ID) throw new Error('El inicio de sesión no es para esta aplicación.');
+  // Web y Android usan el ID web; la app de escritorio, el suyo
+  const audiences = [env.GOOGLE_CLIENT_ID, env.GOOGLE_DESKTOP_CLIENT_ID].filter(Boolean);
+  if (!audiences.includes(t.aud)) throw new Error('El inicio de sesión no es para esta aplicación.');
   if (!['accounts.google.com', 'https://accounts.google.com'].includes(t.iss)) throw new Error('Emisor no válido.');
   if (Number(t.exp) * 1000 < Date.now()) throw new Error('El inicio de sesión venció; inténtalo de nuevo.');
   if (t.email_verified !== 'true' && t.email_verified !== true) throw new Error('Tu correo de Google no está verificado.');
@@ -35,21 +37,28 @@ function parseCookies(header = '') {
 const cookie = (value, maxAge) =>
   `${COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 
+// El navegador guarda la sesión en una cookie; las apps nativas reciben el token y lo mandan como
+// «Authorization: Bearer …» (lo guardan en el almacenamiento seguro del sistema)
 async function login(credential, userAgent) {
   const email = await verifyGoogle(credential);
   const token = crypto.randomBytes(32).toString('base64url');
   await db.createSession(sha256(token), email, String(userAgent || '').slice(0, 200), env.SESSION_DAYS);
-  return { email, setCookie: cookie(token, env.SESSION_DAYS * 86400) };
+  return { email, token, setCookie: cookie(token, env.SESSION_DAYS * 86400) };
+}
+
+function requestToken(req) {
+  const bearer = String(req.headers.authorization || '').match(/^Bearer\s+([\w-]{20,100})$/);
+  return bearer ? bearer[1] : parseCookies(req.headers.cookie)[COOKIE];
 }
 
 async function currentEmail(req) {
-  const token = parseCookies(req.headers.cookie)[COOKIE];
+  const token = requestToken(req);
   if (!token || token.length > 100) return null;
   return db.sessionEmail(sha256(token));
 }
 
 async function logout(req) {
-  const token = parseCookies(req.headers.cookie)[COOKIE];
+  const token = requestToken(req);
   if (token) await db.deleteSession(sha256(token));
   return cookie('', 0);
 }
