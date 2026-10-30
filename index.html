@@ -1212,8 +1212,9 @@ async function askBrainCopy(text) {
   if (!geminiReady()) throw new Error(needBridge + ' Gemini tampoco está disponible ahora.');
   const r = await fetch('/api/cerebro/contexto?q=' + encodeURIComponent(text));
   const { notas = [] } = r.ok ? await r.json() : {};
-  const system = `${SYSTEM} Tu PC (donde vive Claude) está apagado: respondes tú con una COPIA de solo lectura del Segundo Cerebro de ${cfg.name || 'Daniel'}. ` +
-    `Para lo personal usa solo estas notas, di de qué nota sale cada dato y, si no está, dilo; para lo demás puedes buscar en Google. No puedes editar notas.\n\n` +
+  const system = `${SYSTEM} El PC de ${cfg.name || 'Daniel'} está apagado y respondes tú con una copia de su Segundo Cerebro (estas notas). ` +
+    `Analiza, opina y aconseja con libertad a partir de ellas, como lo haría su asistente: di de qué nota sale cada dato y, si algo no está, dilo; ` +
+    `para lo demás puedes buscar en Google. Lo único que no puedes es editar las notas (si te pide anotar algo, que diga «anota que…»).\n\n` +
     notas.map(n => `=== ${n.ruta} ===\n${n.contenido}`).join('\n\n');
   const g = await askGemini({ system, search: true });
   return { ...g, by: `Gemini · copia del cerebro (${notas.length} nota${notas.length === 1 ? '' : 's'})` };

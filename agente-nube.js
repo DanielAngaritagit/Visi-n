@@ -28,7 +28,7 @@ function vaultNotes(vault) {
       if (e.name.startsWith('.')) continue;
       const p = path.join(dir, e.name), ruta = path.relative(vault, p).replace(/\\/g, '/');
       if (e.isDirectory()) { if (ruta !== 'Visión/Conversaciones') walk(p); continue; }
-      if (!e.name.endsWith('.md')) continue;
+      if (!e.name.endsWith('.md') || ruta === 'CLAUDE.md') continue; // CLAUDE.md son instrucciones para Claude, no notas
       const st = fs.statSync(p);
       if (st.size <= MAX_NOTE) out.push({ ruta, mtime: Math.round(st.mtimeMs), file: p });
     }

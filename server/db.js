@@ -174,7 +174,25 @@ async function brainContext(question, limit = 5) {
   }
   const inicio = pool ? (await q(`SELECT ruta, titulo, contenido FROM notas WHERE ruta = '00 Inicio.md'`)).rows[0] : mem.notas.get('00 Inicio.md');
   if (inicio && !rows.some(n => n.ruta === inicio.ruta)) rows.unshift(inicio);
-  return rows.map(({ ruta, titulo, contenido }) => ({ ruta, titulo, contenido: contenido.slice(0, 8000) }));
+
+  // Como en Obsidian: se siguen los enlaces [[…]] de las líneas que mencionan algo de la pregunta,
+  // incluso palabras cortas («CV» → «- [ ] [[Perfil]]: ajustes al CV» → Perfil.md)
+  const plain = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const STOP = new Set(['mi', 'me', 'de', 'la', 'el', 'en', 'que', 'como', 'los', 'las', 'un', 'una', 'por', 'para', 'con', 'es', 'lo', 'se', 'su', 'tu', 'te', 'al', 'del', 'mis', 'ves', 'hay', 'cual', 'cuales', 'sobre']);
+  const tokens = (plain(question).match(/[a-z0-9ñ]{2,}/g) || []).filter(t => !STOP.has(t));
+  const linked = new Set();
+  for (const n of rows) for (const line of n.contenido.split('\n')) {
+    if (!tokens.some(t => new RegExp(`\\b${t}\\b`).test(plain(line)))) continue;
+    for (const [, name] of line.matchAll(/\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g)) linked.add(name.trim() + '.md');
+  }
+  const missing = [...linked].filter(f => !rows.some(n => n.ruta === f || n.ruta.endsWith('/' + f)));
+  if (missing.length) {
+    const extra = pool
+      ? (await q(`SELECT ruta, titulo, contenido FROM notas WHERE regexp_replace(ruta, '^.*/', '') = ANY($1)`, [missing])).rows
+      : [...mem.notas.values()].filter(n => missing.includes(n.ruta.split('/').pop()));
+    rows.push(...extra.slice(0, 4));
+  }
+  return rows.slice(0, limit + 4).map(({ ruta, titulo, contenido }) => ({ ruta, titulo, contenido: contenido.slice(0, 8000) }));
 }
 
 async function brainStats() {
