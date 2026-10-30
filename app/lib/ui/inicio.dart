@@ -71,12 +71,24 @@ class _InicioState extends State<Inicio> {
   Future<void> _revisarMotor() async {
     final e = await Motor.estado();
     if (!mounted) return;
+    final antes = _motor;
     setState(() { _motor = e != null; _host = e?['host'] ?? ''; });
     if (_motor && Comandos.juegos.isEmpty) Comandos.cargarJuegos();
+    if (_motor && !antes) _despertarClaude();
+  }
+
+  // Claude se apaga tras 10 min sin uso para liberar memoria; se despierta al abrir Visión y al empezar a
+  // hablar, así arranca mientras dictas en vez de después
+  DateTime _ultimoDespertar = DateTime(2000);
+  void _despertarClaude() {
+    if (!_motor || DateTime.now().difference(_ultimoDespertar).inSeconds < 30) return;
+    _ultimoDespertar = DateTime.now();
+    Motor.post('/warm').catchError((_) => <String, dynamic>{});
   }
 
   /// Tecla Copilot, «Hola Visión» o la bandeja: Visión aparece y empieza a escuchar
   Future<void> _activar() async {
+    _despertarClaude();
     await windowManager.show();
     await windowManager.focus();
     _foco.requestFocus();
@@ -103,6 +115,7 @@ class _InicioState extends State<Inicio> {
   /// Dictado: escucha una frase (lo que vas diciendo aparece en el campo) y la envía al terminar
   Future<void> _escuchar() async {
     if (_escuchando) { await Oido.detener(); return; }
+    _despertarClaude();
     await Voz.callar();
     if (_despertador) await Oido.despertador(false); // el micrófono para el dictado
     setState(() { _escuchando = true; _estado = Estado.escuchando; _entrada.clear(); });
@@ -169,16 +182,23 @@ class _InicioState extends State<Inicio> {
       final burbuja = Mensaje('…');
       _agregar(burbuja);
       var final_ = '';
+      double? primera;
+      final locutor = Locutor(); // empieza a hablar con la primera frase, sin esperar el resto
       await for (final parte in Motor.chat(texto, profundo: _profundo)) {
-        if (parte == null) { setState(() => burbuja.texto = '…'); continue; }
+        if (parte == null) { locutor.reiniciar(); setState(() => burbuja.texto = '…'); continue; }
         if (parte.startsWith('\u0000')) { final_ = parte.substring(1); continue; }
+        primera ??= DateTime.now().difference(inicio).inMilliseconds / 1000;
+        locutor.alimentar(parte);
         setState(() => burbuja.texto = parte);
         if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
       }
       final segundos = DateTime.now().difference(inicio).inMilliseconds / 1000;
       final origen = 'Claude Code${_profundo ? ' · profundo' : ''}';
-      setState(() { burbuja.texto = final_; burbuja.etiqueta = '$origen · ${segundos.toStringAsFixed(1)} s'; });
-      Voz.decir(final_);
+      setState(() {
+        burbuja.texto = final_;
+        burbuja.etiqueta = '$origen · ${primera != null ? 'primera frase ${primera.toStringAsFixed(1)} s · ' : ''}total ${segundos.toStringAsFixed(1)} s';
+      });
+      locutor.terminar(final_);
       Motor.registrar(texto, final_, origen);
       Nube.guardarHistorial(texto, final_, origen);
     } catch (e) {

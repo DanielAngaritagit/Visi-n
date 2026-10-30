@@ -34,8 +34,12 @@ class Oido {
     transcribiendo?.call();
     // Pista de vocabulario: así escribe bien tus juegos y programas («Tenkaichi», «pgAdmin»…)
     final nombres = Comandos.juegos.map((g) => g['name']).take(30).join(', ');
+    // Whisper procesa por defecto una ventana de 30 s; ajustarla al largo real del audio (50 por segundo,
+    // más margen) la hace ~3 veces más rápida con la misma precisión
+    final segundos = (File(wav).lengthSync() - 44) / 32000;
+    final ventana = min(1500, (segundos * 50).ceil() + 64);
     final r = await Process.run(cli.path, [
-      '-m', modelo.path, '-l', 'es', '-f', wav, '-nt', '-np',
+      '-m', modelo.path, '-l', 'es', '-f', wav, '-nt', '-np', '--audio-ctx', '$ventana',
       '-t', '${min(8, Platform.numberOfProcessors)}', '--beam-size', '1', '--best-of', '1',
       '--prompt', 'Hola Visión. YouTube Music, ventiladores, Claude. $nombres.',
     ], stdoutEncoding: utf8); // Whisper escribe en UTF-8 (sin esto: «Â¿QuÃ© hora es?»)

@@ -222,7 +222,7 @@ fire_and_forget CambiarDespertador(std::shared_ptr<VozWindows::Estado> e, bool a
 }  // namespace
 
 // Grabación de una frase con detección de voz: mide el ruido del ambiente, empieza a contar cuando hablas
-// por encima de él y corta tras ~1 s de silencio (o a los 7 s si no dijiste nada, o a los 25 s como máximo).
+// por encima de él y corta tras ~0,7 s de silencio (o a los 7 s si no dijiste nada, o a los 25 s como máximo).
 // Así Whisper nunca recibe silencio, que es cuando se «inventa» frases.
 void VozWindows::Grabar(std::shared_ptr<Resultado> resultado) {
   if (estado_->grabando.exchange(true)) {
@@ -281,7 +281,8 @@ void VozWindows::Grabar(std::shared_ptr<Resultado> resultado) {
         c.dwFlags &= ~WHDR_DONE;
         waveInAddBuffer(mic, &c, sizeof(WAVEHDR));
       }
-      if ((hablo && silencio >= 10) || (!hablo && bloques >= 70) || bloques >= 250) break;
+      // Fin de frase: 0,7 s de silencio tras hablar; sin voz en 7 s, se rinde; 25 s como máximo
+      if ((hablo && silencio >= 7) || (!hablo && bloques >= 70) || bloques >= 250) break;
     }
     waveInStop(mic);
     waveInReset(mic);
