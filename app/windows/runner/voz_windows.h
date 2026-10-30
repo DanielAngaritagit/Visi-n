@@ -1,9 +1,10 @@
-// Voz de entrada de VISIÓN en Windows, con el reconocedor moderno del sistema (Windows.Media.SpeechRecognition,
-// es-MX). Canal «vision/voz»:
-//   dictar      → escucha una frase y la devuelve como texto (requiere «Reconocimiento de voz en línea»)
-//   detener     → corta el dictado en curso
-//   despertador → true/false: escucha sin parar SOLO «Hola Visión» / «Oye Visión» (funciona sin internet)
-// Eventos «vision/voz/eventos»: {tipo: "parcial", texto} mientras dictas y {tipo: "despertar"}.
+// Voz de entrada de VISIÓN en Windows. Canal «vision/voz»:
+//   grabar      → graba tu frase del micrófono (16 kHz, mono) hasta que te callas y devuelve la ruta de un WAV
+//                 ('' si no dijiste nada); la transcribe Whisper en el PC, sin internet
+//   dictar      → dictado con el reconocedor de Windows (requiere «Reconocimiento de voz en línea»)
+//   detener     → corta la grabación o el dictado en curso
+//   despertador → true/false: escucha sin parar SOLO «Hola Visión» / «Oye Visión» (reconocedor de Windows, sin internet)
+// Eventos «vision/voz/eventos»: {tipo: "parcial", texto}, {tipo: "despertar"}, {tipo: "hablando"}.
 #ifndef RUNNER_VOZ_WINDOWS_H_
 #define RUNNER_VOZ_WINDOWS_H_
 
@@ -33,6 +34,7 @@ class VozWindows {
   void Publicar(std::function<void()> tarea);
   void Evento(flutter::EncodableMap datos);
   void Dictar(std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>> resultado);
+  void Grabar(std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>> resultado);
   void Despertador(bool activar);
 
   HWND ventana_;

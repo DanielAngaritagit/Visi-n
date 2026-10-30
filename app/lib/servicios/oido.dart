@@ -1,6 +1,15 @@
-// Voz de entrada en Windows: dictado y «Hola Visión» con el reconocedor del sistema (windows/runner/voz_windows.cpp)
+// Voz de entrada en Windows (windows/runner/voz_windows.cpp):
+// - dictado: se graba tu frase y la transcribe Whisper en este PC (sin internet; respeta la directiva de
+//   privacidad que bloquea el dictado en línea de Microsoft)
+// - «Hola Visión»: reconocedor de Windows solo con esas frases (también sin internet)
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+import 'comandos.dart';
 
 class Oido {
   static const _canal = MethodChannel('vision/voz');
@@ -11,8 +20,31 @@ class Oido {
   static Stream<Map<String, dynamic>> get eventos =>
       _flujo ??= _eventos.receiveBroadcastStream().map((e) => Map<String, dynamic>.from(e as Map)).asBroadcastStream();
 
-  /// Escucha una frase y la devuelve ('' si no dijiste nada)
-  static Future<String> dictar() async => await _canal.invokeMethod<String>('dictar') ?? '';
+  static final _whisper = '${Platform.environment['LOCALAPPDATA']}\\Vision\\whisper';
+
+  /// Escucha una frase y la devuelve como texto ('' si no dijiste nada): graba hasta que te callas y la
+  /// transcribe Whisper («small», búsqueda simple: ~1,5 s por frase en este PC)
+  static Future<String> dictar({void Function()? transcribiendo}) async {
+    final cli = File('$_whisper\\whisper-cli.exe'), modelo = File('$_whisper\\ggml-small-q5_1.bin');
+    if (!cli.existsSync() || !modelo.existsSync()) {
+      throw PlatformException(code: 'whisper', message: 'Falta Whisper en %LOCALAPPDATA%\\Vision\\whisper.');
+    }
+    final wav = await _canal.invokeMethod<String>('grabar') ?? '';
+    if (wav.isEmpty) return '';
+    transcribiendo?.call();
+    // Pista de vocabulario: así escribe bien tus juegos y programas («Tenkaichi», «pgAdmin»…)
+    final nombres = Comandos.juegos.map((g) => g['name']).take(30).join(', ');
+    final r = await Process.run(cli.path, [
+      '-m', modelo.path, '-l', 'es', '-f', wav, '-nt', '-np',
+      '-t', '${min(8, Platform.numberOfProcessors)}', '--beam-size', '1', '--best-of', '1',
+      '--prompt', 'Hola Visión. YouTube Music, ventiladores, Claude. $nombres.',
+    ], stdoutEncoding: utf8); // Whisper escribe en UTF-8 (sin esto: «Â¿QuÃ© hora es?»)
+    File(wav).delete().ignore();
+    var texto = '${r.stdout}'.replaceAll(RegExp(r'\s+'), ' ').trim();
+    // Frases que Whisper «inventa» con ruido o silencio
+    if (RegExp(r'^(gracias por ver|subt[ií]tulos|amara\.org|¡?suscr[ií]bete|\[.*\]|\(.*\))', caseSensitive: false).hasMatch(texto)) texto = '';
+    return texto;
+  }
   static Future<void> detener() => _canal.invokeMethod('detener');
   static Future<void> despertador(bool activar) => _canal.invokeMethod('despertador', activar);
 
@@ -20,6 +52,8 @@ class Oido {
   static String explicar(Object error) {
     final codigo = error is PlatformException ? error.code : '';
     switch (codigo) {
+      case 'whisper':
+        return 'Falta Whisper (el reconocedor sin internet) en %LOCALAPPDATA%\\Vision\\whisper. Avísame y lo instalo.';
       case 'privacidad':
         launchUrl(Uri.parse('ms-settings:privacy-speech'));
         return 'Para dictar, activa «Reconocimiento de voz en línea» en la página de Windows que te abrí y vuelve a intentarlo. («Hola Visión» funciona sin eso.)';

@@ -8,8 +8,14 @@
 #include <winrt/Windows.Globalization.h>
 #include <winrt/Windows.Media.SpeechRecognition.h>
 
+#include <mmsystem.h>
+
+#include <atomic>
 #include <chrono>
+#include <cmath>
+#include <fstream>
 #include <string>
+#include <thread>
 
 using namespace winrt;
 using namespace winrt::Windows::Media::SpeechRecognition;
@@ -22,6 +28,7 @@ struct VozWindows::Estado {
   SpeechRecognizer despertador{nullptr};
   Windows::Foundation::IAsyncOperation<SpeechRecognitionResult> operacion{nullptr};
   bool despertadorActivo = false;
+  std::atomic<bool> grabando{false}, cortarGrabacion{false};
 };
 
 namespace {
@@ -48,10 +55,13 @@ VozWindows::VozWindows(flutter::BinaryMessenger* messenger, HWND ventana)
   canal_->SetMethodCallHandler([this](const flutter::MethodCall<EncodableValue>& llamada,
                                       std::unique_ptr<Resultado> resultado) {
     const auto& metodo = llamada.method_name();
-    if (metodo == "dictar") {
+    if (metodo == "grabar") {
+      Grabar(std::shared_ptr<Resultado>(resultado.release()));
+    } else if (metodo == "dictar") {
       Dictar(std::shared_ptr<Resultado>(resultado.release()));
     } else if (metodo == "detener") {
       if (estado_->operacion) estado_->operacion.Cancel();
+      estado_->cortarGrabacion = true;  // la grabación termina y entrega lo que ya dijiste
       resultado->Success();
     } else if (metodo == "despertador") {
       const auto* activar = std::get_if<bool>(llamada.arguments());
@@ -210,6 +220,96 @@ fire_and_forget CambiarDespertador(std::shared_ptr<VozWindows::Estado> e, bool a
 }
 
 }  // namespace
+
+// Grabación de una frase con detección de voz: mide el ruido del ambiente, empieza a contar cuando hablas
+// por encima de él y corta tras ~1 s de silencio (o a los 7 s si no dijiste nada, o a los 25 s como máximo).
+// Así Whisper nunca recibe silencio, que es cuando se «inventa» frases.
+void VozWindows::Grabar(std::shared_ptr<Resultado> resultado) {
+  if (estado_->grabando.exchange(true)) {
+    resultado->Error("voz", "Ya estoy escuchando.");
+    return;
+  }
+  estado_->cortarGrabacion = false;
+  auto e = estado_;
+  std::thread([this, e, resultado] {
+    constexpr int kTasa = 16000, kBloque = 1600;  // bloques de 100 ms
+    WAVEFORMATEX formato{WAVE_FORMAT_PCM, 1, kTasa, kTasa * 2, 2, 16, 0};
+    HANDLE aviso = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+    HWAVEIN mic = nullptr;
+    if (waveInOpen(&mic, WAVE_MAPPER, &formato, reinterpret_cast<DWORD_PTR>(aviso), 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) {
+      CloseHandle(aviso);
+      e->grabando = false;
+      Publicar([resultado] { resultado->Error("microfono", "No pude abrir el micrófono."); });
+      return;
+    }
+    std::vector<std::vector<short>> memorias(4, std::vector<short>(kBloque));
+    std::vector<WAVEHDR> cabeceras(4);
+    for (int i = 0; i < 4; i++) {
+      cabeceras[i] = WAVEHDR{reinterpret_cast<LPSTR>(memorias[i].data()), kBloque * 2};
+      waveInPrepareHeader(mic, &cabeceras[i], sizeof(WAVEHDR));
+      waveInAddBuffer(mic, &cabeceras[i], sizeof(WAVEHDR));
+    }
+    waveInStart(mic);
+
+    std::vector<short> audio;
+    double ruido = 0;
+    int bloques = 0, silencio = 0;
+    bool hablo = false;
+    while (!e->cortarGrabacion) {
+      WaitForSingleObject(aviso, 300);
+      for (auto& c : cabeceras) {
+        if (!(c.dwFlags & WHDR_DONE)) continue;
+        auto* muestras = reinterpret_cast<short*>(c.lpData);
+        size_t n = c.dwBytesRecorded / 2;
+        double suma = 0;
+        for (size_t k = 0; k < n; k++) suma += double(muestras[k]) * muestras[k];
+        double rms = n ? std::sqrt(suma / n) : 0;
+        audio.insert(audio.end(), muestras, muestras + n);
+        bloques++;
+        if (bloques <= 3) {
+          ruido = std::max(ruido, rms);  // primeros 300 ms: ruido del ambiente
+        } else {
+          bool voz = rms > std::max(450.0, ruido * 2.5);
+          if (voz) {
+            if (!hablo) Publicar([this] { Evento(EncodableMap{{EncodableValue("tipo"), EncodableValue("hablando")}}); });
+            hablo = true;
+            silencio = 0;
+          } else if (hablo) {
+            silencio++;
+          }
+        }
+        c.dwFlags &= ~WHDR_DONE;
+        waveInAddBuffer(mic, &c, sizeof(WAVEHDR));
+      }
+      if ((hablo && silencio >= 10) || (!hablo && bloques >= 70) || bloques >= 250) break;
+    }
+    waveInStop(mic);
+    waveInReset(mic);
+    for (auto& c : cabeceras) waveInUnprepareHeader(mic, &c, sizeof(WAVEHDR));
+    waveInClose(mic);
+    CloseHandle(aviso);
+
+    std::string ruta;
+    if (hablo) {
+      // WAV de 16 kHz, 16 bits, mono (el formato que espera Whisper)
+      wchar_t temp[MAX_PATH];
+      GetTempPathW(MAX_PATH, temp);
+      std::wstring archivo = std::wstring(temp) + L"vision-dictado.wav";
+      std::ofstream f(archivo, std::ios::binary);
+      uint32_t datos = static_cast<uint32_t>(audio.size() * 2), total = 36 + datos, fmt = 16, tasa = kTasa, bps = kTasa * 2;
+      uint16_t pcm = 1, canales = 1, bloque = 2, bits = 16;
+      f.write("RIFF", 4); f.write(reinterpret_cast<char*>(&total), 4); f.write("WAVEfmt ", 8);
+      f.write(reinterpret_cast<char*>(&fmt), 4); f.write(reinterpret_cast<char*>(&pcm), 2); f.write(reinterpret_cast<char*>(&canales), 2);
+      f.write(reinterpret_cast<char*>(&tasa), 4); f.write(reinterpret_cast<char*>(&bps), 4); f.write(reinterpret_cast<char*>(&bloque), 2);
+      f.write(reinterpret_cast<char*>(&bits), 2); f.write("data", 4); f.write(reinterpret_cast<char*>(&datos), 4);
+      f.write(reinterpret_cast<char*>(audio.data()), datos);
+      f.close();
+      ruta = to_string(archivo);
+    }
+    e->grabando = false;
+    Publicar([resultado, ruta] { resultado->Success(EncodableValue(ruta)); });
+  }).detach();
+}
 
 void VozWindows::Despertador(bool activar) {
   CambiarDespertador(estado_, activar, [this](EncodableMap datos) { Publicar([this, datos] { Evento(datos); }); });

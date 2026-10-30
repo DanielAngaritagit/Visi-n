@@ -1070,7 +1070,7 @@ function localCommand(t, retry = false) {
   if (m && SITES[m[1]]) { openUrl(SITES[m[1]], m[1]); return `Abriendo ${m[1]}, señor.`; }
   // Sitio desconocido: abre el primer resultado de búsqueda (lo que tenga que ver con tu cerebro, correo o Drive va a Claude)
   if (m && route(m[1]) !== 'motor') { openUrl(`https://duckduckgo.com/?q=${encodeURIComponent('!ducky ' + m[1])}`, m[1]); return `Abriendo ${m[1]}.`; }
-  if (/^(que hora es|dime la hora|la hora)$/.test(s)) return `Son las ${new Date().toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit', hour12: true })}.`;
+  if (/^(que hora es|dime la hora|la hora)$/.test(s)) return `Son las ${new Date().toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit', hour12: true })}`; // «p. m.» ya trae el punto
   if (/^(que dia es( hoy)?|que fecha es( hoy)?|la fecha)$/.test(s)) return `Hoy es ${fecha()}.`;
   if (/^(silencio|callate|para|detente)$/.test(s)) { speechSynthesis.cancel(); return ''; }
   if (/^(reinicia|reiniciar|reinicie) (el )?(motor|puente|sistema)$/.test(s)) {

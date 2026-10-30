@@ -231,7 +231,8 @@ class Comandos {
     }
 
     // Hora, fecha y control
-    if (RegExp(r'^(que hora es|dime la hora|la hora)$').hasMatch(s)) return 'Son las ${DateFormat('h:mm a', 'es').format(DateTime.now())}.';
+    // («a. m.» ya termina en punto: no se agrega otro)
+    if (RegExp(r'^(que hora es|dime la hora|la hora)$').hasMatch(s)) return 'Son las ${DateFormat('h:mm a', 'es').format(DateTime.now())}';
     if (RegExp(r'^(que dia es( hoy)?|que fecha es( hoy)?|la fecha)$').hasMatch(s)) {
       return 'Hoy es ${DateFormat("EEEE d 'de' MMMM 'de' y", 'es').format(DateTime.now())}.';
     }

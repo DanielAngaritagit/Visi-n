@@ -87,6 +87,8 @@ class _InicioState extends State<Inicio> {
     switch (e['tipo']) {
       case 'parcial':
         if (_escuchando) setState(() => _entrada.text = e['texto'] ?? '');
+      case 'hablando':
+        if (_escuchando) setState(() => _entrada.text = 'Te escucho…');
       case 'despertar':
         _activar();
       case 'despertador_detenido':
@@ -105,7 +107,7 @@ class _InicioState extends State<Inicio> {
     if (_despertador) await Oido.despertador(false); // el micrófono para el dictado
     setState(() { _escuchando = true; _estado = Estado.escuchando; _entrada.clear(); });
     try {
-      final texto = await Oido.dictar();
+      final texto = await Oido.dictar(transcribiendo: () => setState(() { _escuchando = false; _estado = Estado.pensando; }));
       setState(() { _escuchando = false; _estado = Estado.reposo; });
       if (texto.trim().isNotEmpty) await _enviar(texto);
     } catch (e) {
