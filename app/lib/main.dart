@@ -1,0 +1,116 @@
+// VISIÓN para escritorio (Windows): ventana nativa, ícono en la bandeja, tecla Copilot para abrirla
+// y conexión con el motor de este PC y con tus otros dispositivos.
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:hotkey_manager/hotkey_manager.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:launch_at_startup/launch_at_startup.dart';
+import 'package:tray_manager/tray_manager.dart' as bandeja;
+import 'package:window_manager/window_manager.dart';
+
+import 'servicios/sesion.dart';
+import 'servicios/voz.dart';
+import 'ui/inicio.dart';
+import 'ui/tema.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await initializeDateFormatting('es');
+  await Sesion.cargar();
+  await Voz.iniciar();
+
+  await windowManager.ensureInitialized();
+  await windowManager.waitUntilReadyToShow(
+    const WindowOptions(
+      title: 'VISIÓN',
+      size: Size(560, 820),
+      minimumSize: Size(400, 560),
+      center: true,
+      backgroundColor: Tema.fondo,
+    ),
+    () async {
+      await windowManager.setPreventClose(true); // cerrar = ocultar en la bandeja
+      await windowManager.show();
+      await windowManager.focus();
+    },
+  );
+
+  // Abrir con Windows (se activa desde el menú de la app)
+  launchAtStartup.setup(appName: 'VISIÓN', appPath: Platform.resolvedExecutable);
+
+  // Tecla Copilot (Windows la envía como Win + Shift + F23) y Ctrl + Alt + V como alternativa
+  await hotKeyManager.unregisterAll();
+  for (final atajo in [
+    HotKey(key: PhysicalKeyboardKey.f23, modifiers: [HotKeyModifier.meta, HotKeyModifier.shift], scope: HotKeyScope.system),
+    HotKey(key: PhysicalKeyboardKey.keyV, modifiers: [HotKeyModifier.control, HotKeyModifier.alt], scope: HotKeyScope.system),
+  ]) {
+    try {
+      await hotKeyManager.register(atajo, keyDownHandler: (_) => Inicio.activar?.call());
+    } catch (_) {}
+  }
+
+  _crearBandeja();
+  runApp(const VisionApp());
+}
+
+// Ícono en la bandeja: clic = abrir Visión; clic derecho = menú (Abrir / Salir)
+// ignore: unused_element
+bandeja.TrayIcon? _icono; // referencia viva para que el ícono no desaparezca
+void _crearBandeja() {
+  final icono = bandeja.TrayIcon.create();
+  if (icono == null) return;
+  icono.icon = bandeja.ImageAsset.fromAsset('assets/vision.ico');
+  icono.setTooltip('VISIÓN');
+  icono.addListener((e) { if (e is bandeja.TrayIconClickedEvent) Inicio.activar?.call(); });
+
+  final menu = bandeja.Menu.create()!;
+  final abrir = bandeja.MenuItem.createWithLabelAndType('Abrir Visión', bandeja.MenuItemType.normal)!;
+  abrir.addListener((e) { if (e is bandeja.MenuItemClickedEvent) Inicio.activar?.call(); });
+  final salir = bandeja.MenuItem.createWithLabelAndType('Salir', bandeja.MenuItemType.normal)!;
+  salir.addListener((e) async {
+    if (e is! bandeja.MenuItemClickedEvent) return;
+    await hotKeyManager.unregisterAll();
+    icono.setVisible(false);
+    await windowManager.setPreventClose(false);
+    await windowManager.destroy();
+  });
+  menu.addItem(abrir);
+  menu.addSeparator();
+  menu.addItem(salir);
+  icono.setContextMenu(menu);
+  icono.setVisible(true);
+  _icono = icono; // se conserva mientras la app viva
+}
+
+class VisionApp extends StatefulWidget {
+  const VisionApp({super.key});
+  @override
+  State<VisionApp> createState() => _VisionAppState();
+}
+
+class _VisionAppState extends State<VisionApp> with WindowListener {
+  @override
+  void initState() {
+    super.initState();
+    windowManager.addListener(this);
+  }
+
+  @override
+  void dispose() {
+    windowManager.removeListener(this);
+    super.dispose();
+  }
+
+  @override
+  void onWindowClose() => windowManager.hide(); // sigue en la bandeja, lista para la tecla Copilot
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'VISIÓN',
+        debugShowCheckedModeBanner: false,
+        theme: Tema.datos,
+        home: const Inicio(),
+      );
+}

@@ -1,0 +1,254 @@
+// Comandos que Visión resuelve sin IA (la misma lógica que la versión web, adaptada al escritorio):
+// juegos y programas (también como administrador), ventiladores, multimedia, música, sitios y la hora.
+// Tolera errores de dictado («repruce», «red dead redención 2», «hola visión, …»).
+import 'dart:math';
+
+import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'motor.dart';
+
+String norm(String t) {
+  const de = 'áàäâãéèëêíìïîóòöôõúùüûñÁÀÄÂÃÉÈËÊÍÌÏÎÓÒÖÔÕÚÙÜÛÑ';
+  const a = 'aaaaaeeeeiiiiooooouuuunAAAAAEEEEIIIIOOOOOUUUUN';
+  final b = StringBuffer();
+  for (final c in t.split('')) {
+    final i = de.indexOf(c);
+    b.write(i >= 0 ? a[i] : c);
+  }
+  return b.toString().toLowerCase();
+}
+
+String stripWake(String s) {
+  final rx = RegExp(r'^(hola|oye|hey|ey|ok|okay|bueno|a ver|por favor|porfa|vision|fision|bision|vicion|jarvis)\b\s*');
+  String prev;
+  do {
+    prev = s;
+    s = s.replaceFirst(rx, '');
+  } while (s != prev);
+  return s.replaceFirst(RegExp(r'\s+(por favor|porfa|porfavor)$'), '');
+}
+
+List<String> _words(String s) =>
+    norm(s).replaceAll(RegExp(r"['’®™]"), '').replaceAll(RegExp(r'[^a-z0-9ñ]+'), ' ').trim().split(' ').where((w) => w.isNotEmpty).toList();
+
+int _lev(String a, String b) {
+  final d = List.generate(a.length + 1, (i) => List.filled(b.length + 1, 0));
+  for (var i = 0; i <= a.length; i++) d[i][0] = i;
+  for (var j = 0; j <= b.length; j++) d[0][j] = j;
+  for (var i = 1; i <= a.length; i++) {
+    for (var j = 1; j <= b.length; j++) {
+      d[i][j] = [d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1)].reduce(min);
+    }
+  }
+  return d[a.length][b.length];
+}
+
+bool _similar(String a, String b) =>
+    a == b ||
+    (a.length >= 4 && b.length >= 4 && a.substring(0, 4) == b.substring(0, 4)) ||
+    _lev(a, b) <= (max(a.length, b.length) >= 6 ? 2 : 1);
+
+/// Juego o programa del PC que mejor coincide con lo dicho (con nombres cortos y alias)
+Map<String, dynamic>? buscarJuego(List<Map<String, dynamic>> juegos, String q) {
+  q = q
+      .replaceFirst(RegExp(r'^(el |la )?juego (de |del )?'), '')
+      .replaceFirst(RegExp(r'^.*\b(java|pris|prisma|prism)\b.*$'), 'prism launcher')
+      .replaceFirst(RegExp(r'^.*\b(bedrock|minecraft (for |para )?windows)\b.*$'), 'minecraft for windows')
+      .replaceFirst(RegExp(r'^minecraft$'), 'minecraft for windows')
+      .replaceFirst(RegExp(r'^(vs ?code|visual( studio)?( code)?|code)$'), 'visual studio code')
+      .replaceFirst(RegExp(r'^(pg ?admin( 4)?|pe ?ge ?admin)$'), 'pgadmin 4')
+      .replaceFirst(RegExp(r'^(administrador de )?(hyper|hiper) ?-? ?v$'), 'administrador de hyper v')
+      .replaceFirst(RegExp(r'^(cmd|consola|simbolo del sistema|command prompt)$'), 'simbolo del sistema')
+      .replaceFirst(RegExp(r'^(power ?shell|terminal)$'), 'windows powershell')
+      .replaceFirst(RegExp(r'^(obs|o b s)$'), 'obs studio')
+      .replaceFirst(RegExp(r'^(chrome|google chrome|navegador)$'), 'google chrome')
+      .replaceFirst(RegExp(r'^(cisco )?(packet|paquet|paquete) ?tracer$|^cisco$'), 'cisco packet tracer')
+      .replaceFirst(RegExp(r'\b(cod|warzone|guarzon|war zone|black ops|bo[67]|modern warfare|mw[23])\b.*$'), 'call of duty')
+      .replaceFirst(RegExp(r'\b(rdr2?|red dead 2)\b'), 'red dead redemption 2')
+      .replaceFirst(RegExp(r'\b(dragon ?bol+|dragonball|dbz)\b'), 'dragon ball');
+  final qw = _words(q);
+  if (qw.isEmpty) return null;
+  Map<String, dynamic>? mejor;
+  var puntaje = 0.0;
+  for (final g in juegos) {
+    final gw = _words(g['name'] as String);
+    final qHit = qw.where((x) => gw.any((w) => _similar(x, w))).length / qw.length;
+    final gHit = gw.where((w) => qw.any((x) => _similar(x, w))).length / gw.length;
+    final p = qHit * 0.6 + gHit * 0.4;
+    if (qHit >= 0.5 && p > puntaje) {
+      mejor = g;
+      puntaje = p;
+    }
+  }
+  return puntaje >= 0.6 ? mejor : null;
+}
+
+const _sitios = {
+  'google': 'https://www.google.com', 'facebook': 'https://www.facebook.com', 'instagram': 'https://www.instagram.com',
+  'tiktok': 'https://www.tiktok.com', 'tik tok': 'https://www.tiktok.com', 'youtube': 'https://www.youtube.com',
+  'youtube music': 'https://music.youtube.com', 'gmail': 'https://mail.google.com', 'correo': 'https://mail.google.com',
+  'calendario': 'https://calendar.google.com', 'drive': 'https://drive.google.com', 'whatsapp': 'https://web.whatsapp.com',
+  'maps': 'https://maps.google.com', 'mapas': 'https://maps.google.com', 'spotify': 'https://open.spotify.com',
+  'netflix': 'https://www.netflix.com/browse', 'hbo': 'https://play.hbomax.com', 'hbo max': 'https://play.hbomax.com',
+  'max': 'https://play.hbomax.com', 'disney': 'https://www.disneyplus.com', 'disney plus': 'https://www.disneyplus.com',
+  'disney+': 'https://www.disneyplus.com', 'prime video': 'https://www.primevideo.com', 'twitch': 'https://www.twitch.tv',
+  'chatgpt': 'https://chatgpt.com', 'chat gpt': 'https://chatgpt.com', 'claude': 'https://claude.ai', 'github': 'https://github.com',
+};
+
+String _enc(String q) => Uri.encodeComponent(q);
+final _busquedaStreaming = <String, String Function(String)>{
+  'netflix': (q) => 'https://www.netflix.com/search?q=${_enc(q)}',
+  'hbo': (q) => 'https://play.hbomax.com/search?q=${_enc(q)}',
+  'disney': (q) => 'https://www.disneyplus.com/search?q=${_enc(q)}',
+  'prime': (q) => 'https://www.primevideo.com/search?phrase=${_enc(q)}',
+};
+String? _claveStreaming(String app) => switch (app) {
+      'netflix' => 'netflix',
+      'hbo' || 'hbo max' || 'max' => 'hbo',
+      'disney' || 'disney+' || 'disney plus' => 'disney',
+      'prime' || 'prime video' || 'amazon prime' || 'amazon prime video' => 'prime',
+      _ => null,
+    };
+
+Future<void> _abrir(String url) => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+
+class Comandos {
+  static List<Map<String, dynamic>> juegos = [];
+  static DateTime _juegosCargados = DateTime(2000);
+
+  static Future<void> cargarJuegos() async {
+    _juegosCargados = DateTime.now();
+    try {
+      juegos = await Motor.juegos();
+    } catch (_) {}
+  }
+
+  /// Respuesta del comando, o null si no es un comando (entonces responde la IA)
+  static Future<String?> resolver(String texto, {bool reintento = false}) async {
+    final s = stripWake(norm(texto).replaceAll(RegExp(r'[¿?¡!.,:;]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim());
+
+    // Multimedia (lo que esté sonando en el PC)
+    const media = {
+      r'^(pausa|pausala|pausa la (musica|cancion|video)|para la musica|deten la musica|continua|reanuda|dale play|play|quita la pausa)$': 'playpause',
+      r'^(siguiente|siguiente cancion|la siguiente|salta|saltala|otra cancion)$': 'next',
+      r'^(anterior|cancion anterior|la anterior|regresa la cancion)$': 'prev',
+      r'^(sube|subele) (el |al )?volumen$': 'volup',
+      r'^(baja|bajale) (el |al )?volumen$': 'voldown',
+      r'^(silencia|silencio total|mute|quita el sonido)$': 'mute',
+    };
+    for (final e in media.entries) {
+      if (RegExp(e.key).hasMatch(s)) {
+        await Motor.post('/media', {'key': e.value});
+        return '';
+      }
+    }
+
+    // Ventiladores (Cooler Boost)
+    final ventiladores = RegExp(r'\b(ventiladores?|cooler boost)\b').hasMatch(s);
+    String? modoVent;
+    if (s == 'ventiladores') {
+      modoVent = 'toggle';
+    } else if (ventiladores && RegExp(r'\b(apaga|apagalos|desactiva|quita|baja|bajale|normal|deten|para)\b').hasMatch(s)) {
+      modoVent = 'off';
+    } else if (ventiladores || RegExp(r'^modo (turbo|extremo)$').hasMatch(s)) {
+      modoVent = 'on';
+    }
+    if (modoVent != null) {
+      final r = await Motor.post('/fans', {'mode': modoVent});
+      return r['on'] == true ? 'Ventiladores al máximo. Cooler Boost activado.' : 'Ventiladores en modo normal.';
+    }
+
+    // Juegos y programas del PC (también «como administrador»)
+    var m = RegExp(r'^(?:abre|abrir|abreme|inicia|iniciar|lanza|juega|jugar|vamos a jugar|quiero jugar)\s+(?:a |al |el |la )?(.+)$').firstMatch(s);
+    if (m != null && !_sitios.containsKey(m[1]) && !RegExp(r'^(obsidian|vault|memoria|mi memoria|cerebro|mi cerebro|segundo cerebro|mi segundo cerebro)$').hasMatch(m[1]!)) {
+      final adminRx = RegExp(r'\s+(como|en modo|con permisos de|modo) (de )?admin(istrador)?\b');
+      final admin = adminRx.hasMatch(m[1]!);
+      final nombre = m[1]!.replaceFirst(adminRx, '').replaceFirst(RegExp(r'\s+en (el |mi )?(pc|computador|computadora|portatil|laptop)$'), '');
+      final streaming = _streaming(nombre);
+      if (streaming != null) return streaming;
+      var g = buscarJuego(juegos, nombre);
+      if (g == null && !reintento && DateTime.now().difference(_juegosCargados).inSeconds > 30) {
+        await cargarJuegos();
+        return resolver(texto, reintento: true);
+      }
+      if (g != null) {
+        final r = await Motor.post('/launch', {'id': g['id'], if (admin) 'admin': true});
+        if (admin) return 'Abriendo ${r['name']} como administrador. Acepta el aviso de Windows.';
+        return g['tipo'] == 'programa' ? 'Abriendo ${r['name']}.' : 'Iniciando ${r['name']}. Que te diviertas.';
+      }
+    }
+
+    // Música y videos (YouTube Music por defecto), o películas y series en su plataforma
+    m = RegExp(r'^(?:quiero escuchar|quiero ver)\s+(.+)$').firstMatch(s);
+    String? pedido = m?[1];
+    if (pedido == null) {
+      final partes = s.split(' ');
+      const verbos = ['pon', 'ponme', 'reproduce', 'reproducir', 'reproduceme', 'toca', 'tocame', 'canta', 'cantame'];
+      if (partes.length > 1 && (verbos.contains(partes.first) || (partes.first.length >= 5 && verbos.any((v) => v.length >= 5 && _similar(partes.first, v))))) {
+        pedido = partes.skip(1).join(' ');
+      }
+    }
+    if (pedido == null && RegExp(r'\s+en youtube( music)?$').hasMatch(s) && !RegExp(r'^(busca|buscar|encuentra|abre|abrir)\b').hasMatch(s)) pedido = s;
+    if (pedido != null && !RegExp(r'^(el )?modo ').hasMatch(pedido)) {
+      final streaming = _streaming(pedido);
+      if (streaming != null) return streaming;
+      var q = pedido;
+      var musica = !RegExp(r'\bvideos?\b').hasMatch(q) && !s.startsWith('quiero ver');
+      if (RegExp(r'\s+en youtube music$').hasMatch(q)) {
+        q = q.replaceFirst(RegExp(r'\s+en youtube music$'), '');
+        musica = true;
+      } else if (RegExp(r'\s+en youtube$').hasMatch(q)) {
+        q = q.replaceFirst(RegExp(r'\s+en youtube$'), '');
+        musica = false;
+      }
+      q = q.replaceFirst(RegExp(r'^(un |el |los |la |las )?(videos?|cancion(es)?|musica|tema) (de |del |sobre )?'), '').trim();
+      final v = await Motor.post('/play', {'q': q, 'music': musica});
+      return 'Reproduciendo ${v['title']} en ${musica ? 'YouTube Music' : 'YouTube'}.';
+    }
+
+    // Sitios
+    m = RegExp(r'^(?:abre|abrir|abreme|ve a|entra a|entra en|muestrame|lanza)\s+(?:el |la |mi )?(.+)$').firstMatch(s);
+    if (m != null && RegExp(r'^(obsidian|vault|memoria|mi memoria|cerebro|mi cerebro|segundo cerebro|mi segundo cerebro)$').hasMatch(m[1]!)) {
+      final estado = await Motor.estado();
+      final ruta = estado?['vault']?['path'];
+      await _abrir(ruta != null ? 'obsidian://open?path=${_enc(ruta)}' : 'obsidian://');
+      return 'Abriendo tu cerebro en Obsidian.';
+    }
+    if (m != null && _sitios.containsKey(m[1])) {
+      await _abrir(_sitios[m[1]]!);
+      return 'Abriendo ${m[1]}.';
+    }
+    m = RegExp(r'^(?:busca|buscar|encuentra)\s+(.+?)\s+en\s+(google|youtube|tiktok)$').firstMatch(s);
+    if (m != null) {
+      final q = _enc(m[1]!);
+      await _abrir(switch (m[2]) {
+        'youtube' => 'https://www.youtube.com/results?search_query=$q',
+        'tiktok' => 'https://www.tiktok.com/search?q=$q',
+        _ => 'https://www.google.com/search?q=$q',
+      });
+      return 'Buscando «${m[1]}» en ${m[2]}.';
+    }
+
+    // Hora, fecha y control
+    if (RegExp(r'^(que hora es|dime la hora|la hora)$').hasMatch(s)) return 'Son las ${DateFormat('h:mm a', 'es').format(DateTime.now())}.';
+    if (RegExp(r'^(que dia es( hoy)?|que fecha es( hoy)?|la fecha)$').hasMatch(s)) {
+      return 'Hoy es ${DateFormat("EEEE d 'de' MMMM 'de' y", 'es').format(DateTime.now())}.';
+    }
+    if (RegExp(r'^(reinicia|reiniciar|reinicie) (el )?(motor|puente|sistema)$').hasMatch(s)) {
+      await Motor.post('/restart');
+      return 'Reiniciando el motor. Vuelvo en unos segundos.';
+    }
+    return null;
+  }
+
+  /// «<título> en Netflix/HBO/Disney+/Prime»: en el escritorio se busca en el navegador
+  static String? _streaming(String frase) {
+    final m = RegExp(r'^(.+?)\s+en\s+(netflix|hbo max|hbo|max|disney plus|disney\+?|prime video|amazon prime video|amazon prime|prime)$').firstMatch(frase);
+    if (m == null) return null;
+    final clave = _claveStreaming(m[2]!)!;
+    final titulo = m[1]!.replaceFirst(RegExp(r'^(la |el |los |las )?(pelicula|peli|serie|documental|anime|novela)s? (de |del )?'), '').trim();
+    _abrir(_busquedaStreaming[clave]!(titulo));
+    return 'Buscando «$titulo» en ${const {'netflix': 'Netflix', 'hbo': 'HBO Max', 'disney': 'Disney+', 'prime': 'Prime Video'}[clave]}.';
+  }
+}

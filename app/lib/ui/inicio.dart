@@ -1,0 +1,286 @@
+// Pantalla principal de Visión para escritorio: estado del motor y de la nube, el orbe, la conversación
+// (respuestas de Claude en vivo) y la barra para escribir. Recibe órdenes de tus otros dispositivos.
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:launch_at_startup/launch_at_startup.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:window_manager/window_manager.dart';
+
+import '../servicios/comandos.dart';
+import '../servicios/motor.dart';
+import '../servicios/nube.dart';
+import '../servicios/sesion.dart';
+import '../servicios/voz.dart';
+import 'orbe.dart';
+import 'tema.dart';
+
+class Mensaje {
+  final bool mio;
+  String texto;
+  String? etiqueta;
+  bool sistema;
+  Mensaje(this.texto, {this.mio = false, this.etiqueta, this.sistema = false});
+}
+
+class Inicio extends StatefulWidget {
+  const Inicio({super.key});
+  /// Lo llaman la tecla Copilot y el ícono de la bandeja: muestra Visión lista para escribir/escuchar
+  static void Function()? activar;
+  @override
+  State<Inicio> createState() => _InicioState();
+}
+
+class _InicioState extends State<Inicio> {
+  final _entrada = TextEditingController();
+  final _foco = FocusNode();
+  final _scroll = ScrollController();
+  final _mensajes = <Mensaje>[];
+  Estado _estado = Estado.reposo;
+  bool _motor = false, _ocupado = false, _profundo = false, _alArrancar = false;
+  String _host = '';
+  List<Dispositivo> _dispositivos = [];
+  final _subs = <StreamSubscription>[];
+  Timer? _reloj;
+
+  @override
+  void initState() {
+    super.initState();
+    Inicio.activar = _activar;
+    Voz.alCambiar = (h) => setState(() => _estado = h ? Estado.hablando : (_ocupado ? Estado.pensando : Estado.reposo));
+    _subs.add(Nube.dispositivos.stream.listen((l) => setState(() => _dispositivos = l)));
+    _subs.add(Nube.ordenes.stream.listen(_orden));
+    _revisarMotor();
+    _reloj = Timer.periodic(const Duration(seconds: 15), (_) => _revisarMotor());
+    Nube.conectar('escritorio');
+    launchAtStartup.isEnabled().then((v) => setState(() => _alArrancar = v));
+    _sistema(Sesion.activa
+        ? 'Hola${Sesion.email != null ? ', ${Sesion.email}' : ''}. Escríbeme o pulsa la tecla Copilot.'
+        : 'Hola. Funciono con el motor de este PC; inicia sesión (arriba a la derecha) para conectar tus otros dispositivos.');
+  }
+
+  @override
+  void dispose() {
+    for (final s in _subs) s.cancel();
+    _reloj?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _revisarMotor() async {
+    final e = await Motor.estado();
+    if (!mounted) return;
+    setState(() { _motor = e != null; _host = e?['host'] ?? ''; });
+    if (_motor && Comandos.juegos.isEmpty) Comandos.cargarJuegos();
+  }
+
+  Future<void> _activar() async {
+    await windowManager.show();
+    await windowManager.focus();
+    _foco.requestFocus();
+  }
+
+  void _sistema(String t) => _agregar(Mensaje(t, sistema: true));
+  void _agregar(Mensaje m) {
+    setState(() => _mensajes.add(m));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+    });
+  }
+
+  // Órdenes que llegan de tus otros dispositivos por la central
+  void _orden((Map<String, dynamic>, String) o) {
+    final (orden, de) = o;
+    final texto = orden['texto'] as String?;
+    switch (orden['accion']) {
+      case 'decir':
+        if (texto != null) { _agregar(Mensaje(texto, etiqueta: 'desde $de')); Voz.decir(texto); }
+      case 'mostrar' || 'notificar':
+        if (texto != null) { _agregar(Mensaje(texto, etiqueta: 'desde $de')); _activar(); }
+      case 'abrir':
+        final url = orden['url'] as String?;
+        if (url != null) { launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication); _sistema('$de abrió $url en este PC.'); }
+      case 'escuchar':
+        _activar();
+    }
+  }
+
+  Future<void> _enviar([String? t]) async {
+    final texto = (t ?? _entrada.text).trim();
+    if (texto.isEmpty || _ocupado) return;
+    _entrada.clear();
+    await Voz.callar();
+    _agregar(Mensaje(texto, mio: true));
+    setState(() { _ocupado = true; _estado = Estado.pensando; });
+    final inicio = DateTime.now();
+    try {
+      // 1. Comandos (juegos, programas, ventiladores, música…)
+      final respuesta = await Comandos.resolver(texto);
+      if (respuesta != null) {
+        if (respuesta.isNotEmpty) { _agregar(Mensaje(respuesta)); Voz.decir(respuesta); }
+        return;
+      }
+      // 2. Claude en vivo por el motor
+      if (!_motor) throw Exception('El motor de este PC no responde. Arranca solo con Windows; si acabas de encender el equipo, espera unos segundos.');
+      final burbuja = Mensaje('…');
+      _agregar(burbuja);
+      var final_ = '';
+      await for (final parte in Motor.chat(texto, profundo: _profundo)) {
+        if (parte == null) { setState(() => burbuja.texto = '…'); continue; }
+        if (parte.startsWith('\u0000')) { final_ = parte.substring(1); continue; }
+        setState(() => burbuja.texto = parte);
+        if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+      final segundos = DateTime.now().difference(inicio).inMilliseconds / 1000;
+      final origen = 'Claude Code${_profundo ? ' · profundo' : ''}';
+      setState(() { burbuja.texto = final_; burbuja.etiqueta = '$origen · ${segundos.toStringAsFixed(1)} s'; });
+      Voz.decir(final_);
+      Motor.registrar(texto, final_, origen);
+      Nube.guardarHistorial(texto, final_, origen);
+    } catch (e) {
+      _sistema('$e'.replaceFirst('Exception: ', ''));
+    } finally {
+      setState(() { _ocupado = false; if (!Voz.hablando) _estado = Estado.reposo; });
+    }
+  }
+
+  Future<void> _sesion() async {
+    if (Sesion.activa) {
+      Nube.desconectar();
+      await Sesion.cerrar();
+      setState(() => _dispositivos = []);
+      _sistema('Sesión cerrada. Sigo funcionando con el motor de este PC.');
+      return;
+    }
+    _sistema('Abrí tu navegador para iniciar sesión con Google…');
+    try {
+      await Sesion.iniciar();
+      await _activar();
+      Nube.conectar('escritorio');
+      _sistema('Sesión iniciada: ${Sesion.email}. Ya estás conectado con tus otros dispositivos.');
+      setState(() {});
+    } catch (e) {
+      _sistema('No se pudo iniciar sesión: ${'$e'.replaceFirst('Exception: ', '')}');
+    }
+  }
+
+  Future<void> _arranque(bool v) async {
+    v ? await launchAtStartup.enable() : await launchAtStartup.disable();
+    setState(() => _alArrancar = v);
+  }
+
+  Widget _luz(bool on, String texto) => Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(width: 8, height: 8, decoration: BoxDecoration(shape: BoxShape.circle, color: on ? Tema.ok : Tema.acento,
+            boxShadow: on ? [const BoxShadow(color: Tema.ok, blurRadius: 6)] : null)),
+        const SizedBox(width: 6),
+        Text(texto, style: const TextStyle(color: Tema.tenue, fontSize: 12)),
+      ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final otros = _dispositivos.where((d) => d.id != Nube.miId).toList();
+    return Scaffold(
+      body: SafeArea(
+        child: Column(children: [
+          // Barra superior: estado y menú
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 8, 4),
+            child: Row(children: [
+              const Text('V.I.S.I.Ó.N', style: TextStyle(letterSpacing: 4, fontWeight: FontWeight.bold, color: Tema.texto)),
+              const SizedBox(width: 16),
+              _luz(_motor, _motor ? 'Motor · $_host' : 'Motor apagado'),
+              const SizedBox(width: 14),
+              _luz(Sesion.activa && _dispositivos.isNotEmpty,
+                  !Sesion.activa ? 'Sin sesión' : _dispositivos.isEmpty ? 'Nube desconectada' : 'Nube · ${otros.length} dispositivo${otros.length == 1 ? '' : 's'} más'),
+              const Spacer(),
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert, color: Tema.tenue),
+                color: Tema.panel2,
+                onSelected: (v) => switch (v) { 'sesion' => _sesion(), 'arranque' => _arranque(!_alArrancar), _ => null },
+                itemBuilder: (_) => [
+                  PopupMenuItem(value: 'sesion', child: Text(Sesion.activa ? 'Cerrar sesión (${Sesion.email})' : 'Iniciar sesión con Google')),
+                  CheckedPopupMenuItem(value: 'arranque', checked: _alArrancar, child: const Text('Abrir con Windows')),
+                  if (otros.isNotEmpty) const PopupMenuDivider(),
+                  for (final d in otros) PopupMenuItem(enabled: false, child: Text('● ${d.nombre} (${d.tipo})', style: const TextStyle(color: Tema.tenue))),
+                ],
+              ),
+            ]),
+          ),
+          // Orbe y estado
+          SizedBox(height: 210, child: Orbe(estado: _estado)),
+          Text(_estado.etiqueta.toUpperCase(), style: const TextStyle(color: Tema.acento, letterSpacing: 3, fontSize: 12)),
+          const SizedBox(height: 8),
+          // Conversación
+          Expanded(
+            child: ListView.builder(
+              controller: _scroll,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              itemCount: _mensajes.length,
+              itemBuilder: (_, i) => _Burbuja(_mensajes[i]),
+            ),
+          ),
+          // Entrada
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+            child: Row(children: [
+              IconButton(
+                tooltip: _profundo ? 'Modo profundo: razonamiento completo' : 'Modo automático',
+                onPressed: () => setState(() => _profundo = !_profundo),
+                icon: Icon(Icons.psychology_outlined, color: _profundo ? Tema.acento : Tema.tenue),
+              ),
+              Expanded(
+                child: TextField(
+                  controller: _entrada,
+                  focusNode: _foco,
+                  autofocus: true,
+                  onSubmitted: (_) => _enviar(),
+                  decoration: const InputDecoration(hintText: 'Escribe un comando o una pregunta…'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                style: IconButton.styleFrom(backgroundColor: Tema.acentoFuerte),
+                onPressed: _ocupado ? null : _enviar,
+                icon: const Icon(Icons.send_rounded, color: Colors.white),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _Burbuja extends StatelessWidget {
+  final Mensaje m;
+  const _Burbuja(this.m);
+  @override
+  Widget build(BuildContext context) {
+    if (m.sistema) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Text(m.texto, textAlign: TextAlign.center, style: const TextStyle(color: Tema.tenue, fontSize: 12.5)),
+      );
+    }
+    return Align(
+      alignment: m.mio ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        constraints: const BoxConstraints(maxWidth: 620),
+        decoration: BoxDecoration(
+          color: m.mio ? const Color(0x21FF4D6D) : Tema.panel2,
+          border: Border.all(color: m.mio ? const Color(0x80FF4D6D) : Tema.linea),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SelectableText(m.texto),
+          if (m.etiqueta != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(m.etiqueta!.toUpperCase(), style: const TextStyle(color: Tema.acento, fontSize: 10, letterSpacing: 2)),
+            ),
+        ]),
+      ),
+    );
+  }
+}
