@@ -29,11 +29,17 @@ class Voz {
   static Future<void> decir(String texto) async {
     final limpio = resumenHablado(texto).replaceAll(RegExp(r'[*_#`>\[\]|]'), '').replaceAll(RegExp(r'https?://\S+'), 'el enlace').trim();
     if (limpio.isEmpty) return;
-    await _tts.stop();
+    await callar();
     await _tts.speak(limpio);
   }
 
-  static Future<void> callar() => _tts.stop();
+  // En Windows, stop() de flutter_tts cierra su reproductor para siempre y el siguiente speak() tumba la
+  // app (acceso a memoria inválido). Para interrumpir se usa pause(), que lo deja usable.
+  static Future<void> callar() async {
+    if (!hablando) return;
+    await _tts.pause();
+    _cambio(false);
+  }
 
   /// Solo el resumen inicial de una respuesta larga (sin bloques de código)
   static String resumenHablado(String t) {
