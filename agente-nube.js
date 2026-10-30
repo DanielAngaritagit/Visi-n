@@ -15,7 +15,37 @@ const ALLOWED = new Set([
 ]);
 const CONFIG = process.env.VISION_NUBE || path.join(process.env.LOCALAPPDATA || os.homedir(), 'Vision', 'nube.json');
 
-module.exports = function startCloudLink(localPort, log = console.log) {
+/* ---------- Copia del Segundo Cerebro en la nube ---------- */
+// Se copian las notas .md del vault (salvo carpetas ocultas y el registro de conversaciones) para que
+// Visión pueda responder con el PC apagado. Se compara por fecha: solo viaja lo nuevo o modificado.
+const MAX_NOTE = 200 * 1024;
+function vaultNotes(vault) {
+  const out = [];
+  (function walk(dir) {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue;
+      const p = path.join(dir, e.name), ruta = path.relative(vault, p).replace(/\\/g, '/');
+      if (e.isDirectory()) { if (ruta !== 'Visión/Conversaciones') walk(p); continue; }
+      if (!e.name.endsWith('.md')) continue;
+      const st = fs.statSync(p);
+      if (st.size <= MAX_NOTE) out.push({ ruta, mtime: Math.round(st.mtimeMs), file: p });
+    }
+  })(vault);
+  return out;
+}
+const noteTitle = (ruta, text) => (text.match(/^#\s+(.+)$/m)?.[1] || path.basename(ruta, '.md')).trim();
+
+// «Anota que…» hecho con el PC apagado: se agrega a Visión/Capturas.md
+function writePending(vault, items) {
+  const file = path.join(vault, 'Visión', 'Capturas.md');
+  if (!fs.existsSync(file)) fs.writeFileSync(file, '---\ntags: [vision, capturas]\n---\n\n# Capturas\n');
+  const stamp = d => new Date(d).toLocaleString('sv').slice(0, 16);
+  fs.appendFileSync(file, items.map(p => `- ${stamp(p.creada)} — ${String(p.texto).replace(/\s+/g, ' ').trim()} _(desde la nube)_\n`).join(''));
+}
+
+module.exports = function startCloudLink(localPort, log = console.log, vault = null) {
   let cfg;
   try { cfg = JSON.parse(fs.readFileSync(CONFIG, 'utf8').replace(/^﻿/, '')); } catch { return; }
   // Siempre cifrado (wss://); ws:// solo se acepta hacia este mismo equipo, para pruebas
@@ -28,8 +58,10 @@ module.exports = function startCloudLink(localPort, log = console.log) {
     ws.onmessage = e => {
       let m;
       try { m = JSON.parse(e.data); } catch { return; }
-      if (m.type === 'ok') { wait = 2000; log('Conectado a Visión en la nube.'); }
+      if (m.type === 'ok') { wait = 2000; log('Conectado a Visión en la nube.'); sendManifest(); }
       else if (m.type === 'req') handle(m);
+      else if (m.type === 'enviar') sendNotes(m.rutas);
+      else if (m.type === 'pendientes') applyPending(m.items);
     };
     ws.onclose = e => {
       if (e.code === 4003) log('La nube rechazó el token de nube.json: revisa que sea igual al AGENT_TOKEN de Render.');
@@ -37,6 +69,49 @@ module.exports = function startCloudLink(localPort, log = console.log) {
       wait = Math.min(wait * 2, 60000); // Render gratis tarda en despertar: reintentos cada vez más espaciados
     };
     ws.onerror = () => {};
+  }
+
+  // Copia del cerebro: lista de notas → la nube pide las que le faltan → se envían por lotes
+  const sendRaw = o => { if (ws?.readyState === 1) ws.send(JSON.stringify(o)); };
+  function sendManifest() {
+    if (!vault) return;
+    sendRaw({ type: 'manifiesto', items: vaultNotes(vault).map(({ ruta, mtime }) => ({ ruta, mtime })) });
+  }
+  function sendNotes(rutas) {
+    const wanted = new Set(rutas || []);
+    let batch = [], size = 0;
+    const flush = () => { if (batch.length) sendRaw({ type: 'notas', items: batch }); batch = []; size = 0; };
+    for (const n of vaultNotes(vault).filter(n => wanted.has(n.ruta))) {
+      let contenido;
+      try { contenido = fs.readFileSync(n.file, 'utf8'); } catch { continue; }
+      if (size + contenido.length > 600 * 1024) flush(); // el servidor acepta mensajes de hasta 1 MB
+      batch.push({ ruta: n.ruta, mtime: n.mtime, titulo: noteTitle(n.ruta, contenido), contenido });
+      size += contenido.length;
+    }
+    flush();
+    if (wanted.size) log(`Cerebro: ${wanted.size} nota(s) copiadas a la nube.`);
+  }
+  const applied = new Set(); // evita escribir dos veces el mismo pendiente si llega repetido
+  function applyPending(items) {
+    const nuevos = (items || []).filter(p => !applied.has(String(p.id)));
+    if (!vault || !nuevos.length) return;
+    try {
+      writePending(vault, nuevos);
+      nuevos.forEach(p => applied.add(String(p.id)));
+      sendRaw({ type: 'aplicados', ids: nuevos.map(p => p.id) });
+      log(`Cerebro: ${nuevos.length} anotación(es) hecha(s) desde la nube guardada(s) en Visión/Capturas.md.`);
+    } catch (e) { log('No pude guardar las anotaciones de la nube: ' + e.message); }
+  }
+  // Cambios en el vault (tuyos en Obsidian o de Claude): se vuelven a comparar a los pocos segundos
+  if (vault) {
+    let timer;
+    try {
+      fs.watch(vault, { recursive: true }, (ev, file) => {
+        if (!file || !String(file).endsWith('.md') || /^\.|[\\/]\./.test(file) || /Conversaciones/.test(file)) return;
+        clearTimeout(timer); timer = setTimeout(sendManifest, 5000);
+      });
+    } catch {}
+    setInterval(sendManifest, 15 * 60000).unref(); // por si se pierde algún aviso de cambios
   }
 
   async function handle(m) {

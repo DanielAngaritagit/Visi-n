@@ -1198,11 +1198,34 @@ async function askGeminiOnce({ search = false, system = SYSTEM, model = cfg.gemi
   return { text: c?.content?.parts?.map(p => p.text || '').join('').trim() || '…', sources };
 }
 
+// PC apagado: «anota que…» queda en espera (el agente lo escribe en el cerebro al volver) y las preguntas
+// se responden con Gemini leyendo la copia del cerebro (solo lectura)
+const NOTE_RX = /^(?:anota|apunta|guarda|recuerda|recuerdame|apuntame|anotame)\b(?:\s+(?:que|esto|en mi cerebro|lo siguiente)\b)?[:,]?\s*/;
+async function askBrainCopy(text) {
+  const s = stripWake(norm(text));
+  if (NOTE_RX.test(s)) {
+    const nota = text.trim().replace(/^.*?\b(anota|apunta|guarda|recuerda|recuérdame|recuerdame|apúntame|apuntame|anótame|anotame)\b(\s+(que|esto|en mi cerebro|lo siguiente)\b)?[:,]?\s*/i, '') || text.trim();
+    const r = await fetch('/api/cerebro/pendiente', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: nota }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No pude guardar la anotación.');
+    return { text: `Anotado: «${nota}». Tu PC está apagado, así que quedará en tu cerebro (en Visión/Capturas) en cuanto lo enciendas.`, by: 'Cerebro · en espera' };
+  }
+  if (!geminiReady()) throw new Error(needBridge + ' Gemini tampoco está disponible ahora.');
+  const r = await fetch('/api/cerebro/contexto?q=' + encodeURIComponent(text));
+  const { notas = [] } = r.ok ? await r.json() : {};
+  const system = `${SYSTEM} Tu PC (donde vive Claude) está apagado: respondes tú con una COPIA de solo lectura del Segundo Cerebro de ${cfg.name || 'Daniel'}. ` +
+    `Para lo personal usa solo estas notas, di de qué nota sale cada dato y, si no está, dilo; para lo demás puedes buscar en Google. No puedes editar notas.\n\n` +
+    notas.map(n => `=== ${n.ruta} ===\n${n.contenido}`).join('\n\n');
+  const g = await askGemini({ system, search: true });
+  return { ...g, by: `Gemini · copia del cerebro (${notas.length} nota${notas.length === 1 ? '' : 's'})` };
+}
+
 async function askAI(text, onDelta) {
   if (cfg.provider === 'none') return { text: 'Estoy en modo solo comandos. Prueba «abre Instagram» o «busca recetas en YouTube».' };
   if (cfg.provider === 'gemini') return { ...(await askGemini({ search: true })), by: 'Gemini' };
 
   const kind = route(text);
+  // En la nube con el PC apagado: lo que toca tu cerebro se resuelve con su copia en Neon
+  if (CLOUD && !bridgeUp) return askBrainCopy(text);
   if (kind === 'quick' && geminiReady()) {
     try { return { ...(await askGemini({ search: true })), by: 'Gemini' }; }
     catch (err) {
@@ -1478,7 +1501,7 @@ async function cloudInit() {
     $('#keyHint').textContent = 'No hace falta: el servidor ya tiene una clave. Si pones una aquí, este navegador usará la tuya.';
   }
   $('#accountField').hidden = false;
-  $('#accountInfo').textContent = `${yo.email} · ${yo.pc ? 'PC conectado: ' + yo.pc.host : 'PC desconectado'}${yo.neon ? '' : ' · sin base de datos'}`;
+  $('#accountInfo').textContent = `${yo.email} · ${yo.pc ? 'PC conectado: ' + yo.pc.host : 'PC desconectado'} · copia del cerebro: ${yo.cerebro?.notas ?? 0} notas${yo.neon ? '' : ' · sin base de datos'}`;
   const saved = await fetch('/api/ajustes').then(x => x.ok ? x.json() : {}).catch(() => ({}));
   if (Object.keys(saved).length) { cfg = { ...cfg, ...saved }; saveCfg(); tick(); }
 }

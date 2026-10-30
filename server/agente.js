@@ -4,6 +4,7 @@
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const env = require('./env');
+const db = require('./db');
 
 // Lo único que la nube puede pedirle al PC (abrir enlaces se hace en el propio dispositivo)
 const ALLOWED = new Set([
@@ -39,8 +40,11 @@ function handleUpgrade(req, socket, head) {
         agent = ws;
         agentInfo = { host: String(m.host || '').slice(0, 60), desde: new Date().toISOString() };
         console.log(`PC conectado: ${agentInfo.host}`);
-        return ws.send(JSON.stringify({ type: 'ok' }));
+        ws.send(JSON.stringify({ type: 'ok' }));
+        return sendPending();
       }
+      // Copia del Segundo Cerebro y pendientes (mensajes que inicia el agente)
+      if (m.type === 'manifiesto' || m.type === 'notas' || m.type === 'aplicados') return syncMessage(ws, m).catch(e => console.error('Sincronización del cerebro:', e.message));
       const p = pending.get(m.id);
       if (!p) return;
       if (m.type === 'head') p.head(m.status, m.contentType);
@@ -56,6 +60,34 @@ function handleUpgrade(req, socket, head) {
     });
     ws.on('error', () => {});
   });
+}
+
+// El agente manda la lista de sus notas (ruta + fecha); la nube le pide solo las nuevas o modificadas,
+// borra de la copia las que ya no existen, y el agente confirma los pendientes que escribió.
+async function syncMessage(ws, m) {
+  if (m.type === 'manifiesto') {
+    const local = new Map((Array.isArray(m.items) ? m.items : []).map(n => [String(n.ruta), Number(n.mtime)]));
+    const copia = await db.notesManifest();
+    const enviar = [...local].filter(([ruta, mtime]) => copia.get(ruta) !== mtime).map(([ruta]) => ruta);
+    await db.deleteNotes([...copia.keys()].filter(ruta => !local.has(ruta)));
+    if (enviar.length) ws.send(JSON.stringify({ type: 'enviar', rutas: enviar }));
+  } else if (m.type === 'notas') {
+    const items = (Array.isArray(m.items) ? m.items : [])
+      .filter(n => typeof n.ruta === 'string' && n.ruta.endsWith('.md') && typeof n.contenido === 'string')
+      .map(n => ({ ruta: n.ruta.slice(0, 500), titulo: String(n.titulo || n.ruta).slice(0, 300), contenido: n.contenido.slice(0, 200000), mtime: Number(n.mtime) || 0 }));
+    await db.upsertNotes(items);
+    if (items.length) console.log(`Cerebro: ${items.length} nota(s) actualizada(s) en la copia.`);
+  } else if (m.type === 'aplicados') {
+    // Los id son bigint en Neon (llegan como texto en JSON): se pasan como números
+    await db.markApplied((Array.isArray(m.ids) ? m.ids : []).map(Number).filter(Number.isSafeInteger));
+  }
+}
+
+// Pendientes anotados con el PC apagado: se mandan al agente en cuanto se conecta (o si ya lo está)
+async function sendPending() {
+  if (!agent || agent.readyState !== 1) return;
+  const items = await db.pendingList().catch(() => []);
+  if (items.length) agent.send(JSON.stringify({ type: 'pendientes', items }));
 }
 
 // Latido para que el proxy de Render no cierre el enlace por inactividad
@@ -87,4 +119,4 @@ function forward(res, method, path, body) {
   });
 }
 
-module.exports = { handleUpgrade, forward, status: () => (agent ? agentInfo : null) };
+module.exports = { handleUpgrade, forward, sendPending, status: () => (agent ? agentInfo : null) };

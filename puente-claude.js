@@ -466,6 +466,6 @@ http.createServer(async (req, res) => {
 }).listen(PORT, '127.0.0.1', () => {
   console.log(`Puente de VISIÓN activo en http://127.0.0.1:${PORT} (modelo: ${MODEL})`);
   console.log(`Memoria (vault): ${VAULT}`);
-  require('./agente-nube')(PORT); // enlace con Visión en la nube, si está configurado
+  require('./agente-nube')(PORT, console.log, VAULT); // enlace con Visión en la nube (y copia del cerebro), si está configurado
   console.log('Deja esta ventana abierta mientras usas VISIÓN.');
 });

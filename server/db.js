@@ -25,6 +25,24 @@ CREATE TABLE IF NOT EXISTS conversaciones (
   creada timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS conversaciones_email_creada ON conversaciones (email, creada DESC);
+
+-- Copia del Segundo Cerebro (la sube el agente del PC) para responder con el PC apagado
+CREATE TABLE IF NOT EXISTS notas (
+  ruta      text PRIMARY KEY,           -- ruta dentro del vault, p. ej. «Proyectos/SICA.md»
+  titulo    text NOT NULL,
+  contenido text NOT NULL,
+  mtime     bigint NOT NULL,            -- última modificación en el PC (ms)
+  tsv       tsvector GENERATED ALWAYS AS (to_tsvector('spanish', titulo || ' ' || contenido)) STORED
+);
+CREATE INDEX IF NOT EXISTS notas_tsv ON notas USING gin (tsv);
+-- Lo que se anota con el PC apagado; el agente lo escribe en el cerebro al volver
+CREATE TABLE IF NOT EXISTS pendientes (
+  id        bigserial PRIMARY KEY,
+  email     text NOT NULL,
+  texto     text NOT NULL,
+  creada    timestamptz NOT NULL DEFAULT now(),
+  aplicada  timestamptz
+);
 `;
 
 // Para diagnosticar una DATABASE_URL mal pegada sin mostrar la contraseña
@@ -39,7 +57,7 @@ function describeUrl(url) {
 }
 
 let pool = null;
-const mem = { sesiones: new Map(), ajustes: new Map(), conversaciones: [] };
+const mem = { sesiones: new Map(), ajustes: new Map(), conversaciones: [], notas: new Map(), pendientes: [] };
 
 async function init() {
   if (!env.DATABASE_URL) {
@@ -113,4 +131,76 @@ async function getHistory(email, limit) {
   return r.rows.reverse();
 }
 
-module.exports = { init, createSession, sessionEmail, deleteSession, purgeSessions, getSettings, saveSettings, addHistory, getHistory, usingNeon: () => !!pool };
+/* ---------- Copia del Segundo Cerebro ---------- */
+
+// ruta → mtime de lo que ya está en la copia (para que el agente suba solo lo nuevo o modificado)
+async function notesManifest() {
+  if (!pool) return new Map([...mem.notas].map(([r, n]) => [r, n.mtime]));
+  const r = await q('SELECT ruta, mtime FROM notas');
+  return new Map(r.rows.map(n => [n.ruta, Number(n.mtime)]));
+}
+
+async function upsertNotes(items) {
+  for (const n of items) {
+    if (!pool) { mem.notas.set(n.ruta, n); continue; }
+    await q(`INSERT INTO notas (ruta, titulo, contenido, mtime) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (ruta) DO UPDATE SET titulo = EXCLUDED.titulo, contenido = EXCLUDED.contenido, mtime = EXCLUDED.mtime`,
+      [n.ruta, n.titulo, n.contenido, n.mtime]);
+  }
+}
+
+async function deleteNotes(rutas) {
+  if (!rutas.length) return;
+  if (!pool) { rutas.forEach(r => mem.notas.delete(r)); return; }
+  await q('DELETE FROM notas WHERE ruta = ANY($1)', [rutas]);
+}
+
+// Notas relacionadas con una pregunta: búsqueda de texto completo en español; si no hay coincidencias,
+// cualquier palabra de la pregunta. Siempre incluye «00 Inicio.md», que enlaza todo lo importante.
+async function brainContext(question, limit = 5) {
+  const words = String(question).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').match(/[a-z0-9ñ]{4,}/g) || [];
+  let rows;
+  if (!pool) {
+    rows = [...mem.notas.values()]
+      .map(n => ({ ...n, score: words.filter(w => (n.titulo + ' ' + n.contenido).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(w)).length }))
+      .filter(n => n.score).sort((a, b) => b.score - a.score).slice(0, limit);
+  } else {
+    rows = (await q(`SELECT ruta, titulo, contenido FROM notas, websearch_to_tsquery('spanish', $1) consulta
+                     WHERE tsv @@ consulta ORDER BY ts_rank(tsv, consulta) DESC LIMIT $2`, [question, limit])).rows;
+    if (!rows.length && words.length) {
+      rows = (await q(`SELECT ruta, titulo, contenido FROM notas, to_tsquery('spanish', $1) consulta
+                       WHERE tsv @@ consulta ORDER BY ts_rank(tsv, consulta) DESC LIMIT $2`, [words.join(' | '), limit])).rows;
+    }
+  }
+  const inicio = pool ? (await q(`SELECT ruta, titulo, contenido FROM notas WHERE ruta = '00 Inicio.md'`)).rows[0] : mem.notas.get('00 Inicio.md');
+  if (inicio && !rows.some(n => n.ruta === inicio.ruta)) rows.unshift(inicio);
+  return rows.map(({ ruta, titulo, contenido }) => ({ ruta, titulo, contenido: contenido.slice(0, 8000) }));
+}
+
+async function brainStats() {
+  if (!pool) return { notas: mem.notas.size };
+  const r = await q('SELECT count(*)::int AS notas FROM notas');
+  return r.rows[0];
+}
+
+async function addPending(email, texto) {
+  if (!pool) { mem.pendientes.push({ id: mem.pendientes.length + 1, email, texto, creada: new Date(), aplicada: null }); return; }
+  await q('INSERT INTO pendientes (email, texto) VALUES ($1, $2)', [email, texto]);
+}
+
+async function pendingList() {
+  if (!pool) return mem.pendientes.filter(p => !p.aplicada).map(({ id, texto, creada }) => ({ id, texto, creada }));
+  return (await q('SELECT id, texto, creada FROM pendientes WHERE aplicada IS NULL ORDER BY id')).rows;
+}
+
+async function markApplied(ids) {
+  if (!ids.length) return;
+  if (!pool) { mem.pendientes.forEach(p => { if (ids.includes(p.id)) p.aplicada = new Date(); }); return; }
+  await q('UPDATE pendientes SET aplicada = now() WHERE id = ANY($1)', [ids]);
+}
+
+module.exports = {
+  init, createSession, sessionEmail, deleteSession, purgeSessions, getSettings, saveSettings, addHistory, getHistory,
+  notesManifest, upsertNotes, deleteNotes, brainContext, brainStats, addPending, pendingList, markApplied,
+  usingNeon: () => !!pool
+};

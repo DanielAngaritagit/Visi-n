@@ -91,7 +91,21 @@ async function api(req, res, pathname) {
   if (!email) return json(res, 401, { error: 'Inicia sesión.' });
 
   if (pathname === '/api/yo' && req.method === 'GET') {
-    return json(res, 200, { email, neon: db.usingNeon(), gemini: !!env.GEMINI_API_KEY, pc: agente.status() });
+    return json(res, 200, { email, neon: db.usingNeon(), gemini: !!env.GEMINI_API_KEY, pc: agente.status(), cerebro: await db.brainStats() });
+  }
+
+  // Copia del Segundo Cerebro: notas relacionadas con una pregunta (para responder con el PC apagado)
+  if (pathname === '/api/cerebro/contexto' && req.method === 'GET') {
+    const q = String(new URL(req.url, 'http://localhost').searchParams.get('q') || '').slice(0, 500);
+    return json(res, 200, { notas: q ? await db.brainContext(q) : [] });
+  }
+  // «Anota que…» con el PC apagado: queda en espera y el agente lo escribe en el cerebro al volver
+  if (pathname === '/api/cerebro/pendiente' && req.method === 'POST') {
+    const { texto } = await readJson(req, 8 * 1024);
+    if (typeof texto !== 'string' || !texto.trim()) return json(res, 400, { error: 'Falta el texto.' });
+    await db.addPending(email, texto.trim().slice(0, 4000));
+    agente.sendPending().catch(() => {});
+    return json(res, 200, { ok: true, pendientes: (await db.pendingList()).length });
   }
 
   // Lo que se hace en tu PC (Claude, cerebro, juegos, ventiladores…) viaja por el enlace con el agente
