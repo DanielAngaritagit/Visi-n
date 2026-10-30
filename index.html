@@ -430,11 +430,14 @@ function setState(s, label) {
   $('#inLight').className = 'light' + (s === 'listening' ? ' ok' : '');
   $('#outLight').className = 'light' + (s === 'speaking' ? ' ok' : '');
 }
-function addMsg(text, who = 'bot', html = false) {
+// first = true: avisos del arranque, que van al principio aunque ya hayas escrito (en celular el arranque tarda)
+let introAnchor = null;
+function addMsg(text, who = 'bot', html = false, first = false) {
   const d = document.createElement('div');
   d.className = 'msg ' + who;
   html ? d.innerHTML = text : d.textContent = text;
-  logEl.appendChild(d);
+  if (first) { logEl.insertBefore(d, introAnchor ? introAnchor.nextSibling : logEl.firstChild); introAnchor = d; }
+  else logEl.appendChild(d);
   // En pantalla quedan los últimos 80 mensajes (el registro completo está en tu cerebro)
   while (logEl.children.length > 80) logEl.firstElementChild.remove();
   logEl.scrollTop = logEl.scrollHeight;
@@ -1186,7 +1189,8 @@ function geminiFetch(model, body, key = cfg.apiKey) {
 async function askGeminiOnce({ search = false, system = SYSTEM, model = cfg.geminiModel || GEMINI_DEFAULT } = {}) {
   if (!hasGemini()) throw new Error('Necesito una clave de Gemini. Ábrela en Ajustes (es gratis).');
   const r = await geminiFetch(model, {
-    systemInstruction: { parts: [{ text: system }] },
+    // Fecha y hora reales en cada pregunta (sin esto Gemini se inventa la hora)
+    systemInstruction: { parts: [{ text: `${system}\nFecha y hora actual: ${new Date().toLocaleString('es', { dateStyle: 'full', timeStyle: 'short', hour12: true })}.` }] },
     contents: history.map(h => ({ role: h.role === 'user' ? 'user' : 'model', parts: [{ text: h.text }] })),
     ...(search && { tools: [{ google_search: {} }] })
   }); // con clave propia en Ajustes se usa esa; si no, en la nube la del servidor
@@ -1512,9 +1516,9 @@ setState('idle'); setDeep(false);
 const cloudReady = cloudInit().catch(() => {});
 cloudReady.then(refreshStatus).then(() => {
   warm(); // Claude se prepara mientras miras la pantalla
-  addMsg('Sistemas en línea. Mantén Espacio o el orbe para hablar. Prueba: «Resumen», «Plan de hoy», «anota que…» o «busca gatos en TikTok».', 'sys');
-  if (!bridgeUp && cfg.provider === 'team') addMsg(needBridge + (CLOUD ? ' Mientras tanto responde Gemini.' : ''), 'sys');
-  if (cfg.provider !== 'none' && !hasGemini()) addMsg('Pega tu clave gratuita de Gemini en Ajustes ⚙ para las búsquedas rápidas.', 'sys');
+  addMsg('Sistemas en línea. Mantén Espacio o el orbe para hablar. Prueba: «Resumen», «Plan de hoy», «anota que…» o «busca gatos en TikTok».', 'sys', false, true);
+  if (!bridgeUp && cfg.provider === 'team') addMsg(needBridge + (CLOUD ? ' Mientras tanto responde Gemini con la copia de tu cerebro.' : ''), 'sys', false, true);
+  if (cfg.provider !== 'none' && !hasGemini()) addMsg('Pega tu clave gratuita de Gemini en Ajustes ⚙ para las búsquedas rápidas.', 'sys', false, true);
   if (cfg.handsfree) startListening(false);
   // Atajos de la app (clic derecho en el ícono de la barra de tareas): ?cmd=Resumen
   const cmd = new URLSearchParams(location.search).get('cmd');
