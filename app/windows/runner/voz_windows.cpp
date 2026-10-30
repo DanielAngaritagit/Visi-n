@@ -1,0 +1,216 @@
+#include "voz_windows.h"
+
+#include <flutter/event_stream_handler_functions.h>
+#include <flutter/standard_method_codec.h>
+#include <unknwn.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Globalization.h>
+#include <winrt/Windows.Media.SpeechRecognition.h>
+
+#include <chrono>
+#include <string>
+
+using namespace winrt;
+using namespace winrt::Windows::Media::SpeechRecognition;
+using flutter::EncodableMap;
+using flutter::EncodableValue;
+using Resultado = flutter::MethodResult<EncodableValue>;
+
+struct VozWindows::Estado {
+  SpeechRecognizer dictado{nullptr};
+  SpeechRecognizer despertador{nullptr};
+  Windows::Foundation::IAsyncOperation<SpeechRecognitionResult> operacion{nullptr};
+  bool despertadorActivo = false;
+};
+
+namespace {
+
+// Errores del reconocedor → códigos que la app entiende (y explica al usuario)
+std::string CodigoError(hresult codigo) {
+  switch (static_cast<uint32_t>(codigo)) {
+    case 0x80045509: return "privacidad";  // «Reconocimiento de voz en línea» desactivado
+    case 0x80070005: return "microfono";   // sin permiso de micrófono para apps de escritorio
+    case 0x8004503A: return "idioma";      // falta el paquete de voz en español
+    default: return "voz";
+  }
+}
+
+fire_and_forget IniciarDictado(std::shared_ptr<VozWindows::Estado> e, std::function<void(EncodableMap)> evento,
+                               std::function<void(std::function<void()>)> publicar,
+                               std::shared_ptr<Resultado> resultado);
+}  // namespace
+
+VozWindows::VozWindows(flutter::BinaryMessenger* messenger, HWND ventana)
+    : ventana_(ventana), estado_(std::make_shared<Estado>()) {
+  canal_ = std::make_unique<flutter::MethodChannel<EncodableValue>>(messenger, "vision/voz",
+                                                                    &flutter::StandardMethodCodec::GetInstance());
+  canal_->SetMethodCallHandler([this](const flutter::MethodCall<EncodableValue>& llamada,
+                                      std::unique_ptr<Resultado> resultado) {
+    const auto& metodo = llamada.method_name();
+    if (metodo == "dictar") {
+      Dictar(std::shared_ptr<Resultado>(resultado.release()));
+    } else if (metodo == "detener") {
+      if (estado_->operacion) estado_->operacion.Cancel();
+      resultado->Success();
+    } else if (metodo == "despertador") {
+      const auto* activar = std::get_if<bool>(llamada.arguments());
+      Despertador(activar && *activar);
+      resultado->Success();
+    } else {
+      resultado->NotImplemented();
+    }
+  });
+
+  eventos_ = std::make_unique<flutter::EventChannel<EncodableValue>>(messenger, "vision/voz/eventos",
+                                                                     &flutter::StandardMethodCodec::GetInstance());
+  eventos_->SetStreamHandler(std::make_unique<flutter::StreamHandlerFunctions<EncodableValue>>(
+      [this](const EncodableValue*, std::unique_ptr<flutter::EventSink<EncodableValue>>&& sink) {
+        sink_ = std::move(sink);
+        return nullptr;
+      },
+      [this](const EncodableValue*) {
+        sink_.reset();
+        return nullptr;
+      }));
+}
+
+VozWindows::~VozWindows() {
+  try {
+    if (estado_->operacion) estado_->operacion.Cancel();
+    if (estado_->despertadorActivo) estado_->despertador.ContinuousRecognitionSession().CancelAsync();
+  } catch (...) {
+  }
+}
+
+void VozWindows::Publicar(std::function<void()> tarea) {
+  {
+    std::lock_guard<std::mutex> lock(cola_mutex_);
+    cola_.push_back(std::move(tarea));
+  }
+  PostMessage(ventana_, kMensajeVoz, 0, 0);
+}
+
+void VozWindows::Despachar() {
+  std::vector<std::function<void()>> tareas;
+  {
+    std::lock_guard<std::mutex> lock(cola_mutex_);
+    tareas.swap(cola_);
+  }
+  for (auto& t : tareas) t();
+}
+
+void VozWindows::Evento(EncodableMap datos) {
+  if (sink_) sink_->Success(EncodableValue(datos));
+}
+
+void VozWindows::Dictar(std::shared_ptr<Resultado> resultado) {
+  IniciarDictado(
+      estado_, [this](EncodableMap datos) { Publicar([this, datos] { Evento(datos); }); },
+      [this](std::function<void()> t) { Publicar(std::move(t)); }, resultado);
+}
+
+namespace {
+
+fire_and_forget IniciarDictado(std::shared_ptr<VozWindows::Estado> e, std::function<void(EncodableMap)> evento,
+                               std::function<void(std::function<void()>)> publicar,
+                               std::shared_ptr<Resultado> resultado) {
+  try {
+    co_await resume_background();
+    if (!e->dictado) {
+      e->dictado = SpeechRecognizer(Windows::Globalization::Language(L"es-MX"));
+      e->dictado.Constraints().Append(
+          SpeechRecognitionTopicConstraint(SpeechRecognitionScenario::Dictation, L"dictado"));
+      auto compilacion = co_await e->dictado.CompileConstraintsAsync();
+      if (compilacion.Status() != SpeechRecognitionResultStatus::Success) {
+        e->dictado = nullptr;
+        publicar([resultado] { resultado->Error("voz", "No pude preparar el dictado en español."); });
+        co_return;
+      }
+      e->dictado.Timeouts().InitialSilenceTimeout(std::chrono::seconds(6));
+      e->dictado.Timeouts().EndSilenceTimeout(std::chrono::milliseconds(1100));
+      // Lo que va entendiendo, en vivo
+      e->dictado.HypothesisGenerated([evento](auto&&, SpeechRecognitionHypothesisGeneratedEventArgs const& a) {
+        evento(EncodableMap{{EncodableValue("tipo"), EncodableValue("parcial")},
+                            {EncodableValue("texto"), EncodableValue(to_string(a.Hypothesis().Text()))}});
+      });
+    }
+    e->operacion = e->dictado.RecognizeAsync();
+    auto r = co_await e->operacion;
+    e->operacion = nullptr;
+    auto texto = to_string(r.Text());
+    auto estado = r.Status();
+    publicar([resultado, texto, estado] {
+      if (estado == SpeechRecognitionResultStatus::Success) {
+        resultado->Success(EncodableValue(texto));
+      } else if (estado == SpeechRecognitionResultStatus::TimeoutExceeded ||
+                 estado == SpeechRecognitionResultStatus::UserCanceled) {
+        resultado->Success(EncodableValue(std::string()));
+      } else {
+        resultado->Error("voz", "El reconocedor de Windows no pudo entenderte.");
+      }
+    });
+  } catch (hresult_canceled const&) {
+    e->operacion = nullptr;
+    publicar([resultado] { resultado->Success(EncodableValue(std::string())); });
+  } catch (hresult_error const& error) {
+    e->operacion = nullptr;
+    auto codigo = CodigoError(error.code());
+    auto mensaje = to_string(error.message());
+    publicar([resultado, codigo, mensaje] { resultado->Error(codigo, mensaje); });
+  }
+}
+
+fire_and_forget CambiarDespertador(std::shared_ptr<VozWindows::Estado> e, bool activar,
+                                   std::function<void(EncodableMap)> evento) {
+  try {
+    co_await resume_background();
+    if (!activar) {
+      if (e->despertadorActivo) {
+        e->despertadorActivo = false;
+        co_await e->despertador.ContinuousRecognitionSession().CancelAsync();
+      }
+      co_return;
+    }
+    if (e->despertadorActivo) co_return;
+    if (!e->despertador) {
+      // Solo estas frases: el reconocedor no necesita internet ni transcribe nada más
+      e->despertador = SpeechRecognizer(Windows::Globalization::Language(L"es-MX"));
+      auto frases = single_threaded_vector<hstring>({L"hola visión", L"oye visión", L"hola vision", L"oye vision"});
+      e->despertador.Constraints().Append(SpeechRecognitionListConstraint(frases, L"despertar"));
+      auto compilacion = co_await e->despertador.CompileConstraintsAsync();
+      if (compilacion.Status() != SpeechRecognitionResultStatus::Success) {
+        e->despertador = nullptr;
+        co_return;
+      }
+      e->despertador.ContinuousRecognitionSession().AutoStopSilenceTimeout(std::chrono::hours(24));
+      e->despertador.ContinuousRecognitionSession().ResultGenerated(
+          [evento](auto&&, SpeechContinuousRecognitionResultGeneratedEventArgs const& a) {
+            auto confianza = a.Result().Confidence();
+            if (confianza == SpeechRecognitionConfidence::High || confianza == SpeechRecognitionConfidence::Medium) {
+              evento(EncodableMap{{EncodableValue("tipo"), EncodableValue("despertar")}});
+            }
+          });
+      // Si Windows corta la sesión (p. ej. otro programa usa el micrófono), se avisa para reactivarla
+      e->despertador.ContinuousRecognitionSession().Completed(
+          [e, evento](auto&&, SpeechContinuousRecognitionCompletedEventArgs const&) {
+            if (e->despertadorActivo) {
+              e->despertadorActivo = false;
+              evento(EncodableMap{{EncodableValue("tipo"), EncodableValue("despertador_detenido")}});
+            }
+          });
+    }
+    co_await e->despertador.ContinuousRecognitionSession().StartAsync();
+    e->despertadorActivo = true;
+  } catch (hresult_error const& error) {
+    e->despertadorActivo = false;
+    evento(EncodableMap{{EncodableValue("tipo"), EncodableValue("error")},
+                        {EncodableValue("codigo"), EncodableValue(CodigoError(error.code()))}});
+  }
+}
+
+}  // namespace
+
+void VozWindows::Despertador(bool activar) {
+  CambiarDespertador(estado_, activar, [this](EncodableMap datos) { Publicar([this, datos] { Evento(datos); }); });
+}

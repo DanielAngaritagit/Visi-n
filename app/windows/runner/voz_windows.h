@@ -1,0 +1,47 @@
+// Voz de entrada de VISIÓN en Windows, con el reconocedor moderno del sistema (Windows.Media.SpeechRecognition,
+// es-MX). Canal «vision/voz»:
+//   dictar      → escucha una frase y la devuelve como texto (requiere «Reconocimiento de voz en línea»)
+//   detener     → corta el dictado en curso
+//   despertador → true/false: escucha sin parar SOLO «Hola Visión» / «Oye Visión» (funciona sin internet)
+// Eventos «vision/voz/eventos»: {tipo: "parcial", texto} mientras dictas y {tipo: "despertar"}.
+#ifndef RUNNER_VOZ_WINDOWS_H_
+#define RUNNER_VOZ_WINDOWS_H_
+
+#include <flutter/binary_messenger.h>
+#include <flutter/encodable_value.h>
+#include <flutter/event_channel.h>
+#include <flutter/method_channel.h>
+#include <windows.h>
+
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+// Mensaje que lleva los resultados del reconocedor (que llegan en otro hilo) al hilo de la ventana
+constexpr UINT kMensajeVoz = WM_APP + 77;
+
+class VozWindows {
+ public:
+  VozWindows(flutter::BinaryMessenger* messenger, HWND ventana);
+  ~VozWindows();
+  // Ejecuta lo pendiente en el hilo de la ventana (lo llama FlutterWindow al recibir kMensajeVoz)
+  void Despachar();
+  struct Estado;  // objetos WinRT (en el .cpp, para no arrastrar sus encabezados)
+
+ private:
+  void Publicar(std::function<void()> tarea);
+  void Evento(flutter::EncodableMap datos);
+  void Dictar(std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>> resultado);
+  void Despertador(bool activar);
+
+  HWND ventana_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> canal_;
+  std::unique_ptr<flutter::EventChannel<flutter::EncodableValue>> eventos_;
+  std::unique_ptr<flutter::EventSink<flutter::EncodableValue>> sink_;
+  std::shared_ptr<Estado> estado_;
+  std::mutex cola_mutex_;
+  std::vector<std::function<void()>> cola_;
+};
+
+#endif  // RUNNER_VOZ_WINDOWS_H_

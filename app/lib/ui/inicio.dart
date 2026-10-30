@@ -10,6 +10,7 @@ import 'package:window_manager/window_manager.dart';
 import '../servicios/comandos.dart';
 import '../servicios/motor.dart';
 import '../servicios/nube.dart';
+import '../servicios/oido.dart';
 import '../servicios/sesion.dart';
 import '../servicios/voz.dart';
 import 'orbe.dart';
@@ -37,7 +38,7 @@ class _InicioState extends State<Inicio> {
   final _scroll = ScrollController();
   final _mensajes = <Mensaje>[];
   Estado _estado = Estado.reposo;
-  bool _motor = false, _ocupado = false, _profundo = false, _alArrancar = false;
+  bool _motor = false, _ocupado = false, _profundo = false, _alArrancar = false, _escuchando = false, _despertador = false;
   String _host = '';
   List<Dispositivo> _dispositivos = [];
   final _subs = <StreamSubscription>[];
@@ -50,6 +51,7 @@ class _InicioState extends State<Inicio> {
     Voz.alCambiar = (h) => setState(() => _estado = h ? Estado.hablando : (_ocupado ? Estado.pensando : Estado.reposo));
     _subs.add(Nube.dispositivos.stream.listen((l) => setState(() => _dispositivos = l)));
     _subs.add(Nube.ordenes.stream.listen(_orden));
+    _subs.add(Oido.eventos.listen(_eventoVoz));
     _revisarMotor();
     _reloj = Timer.periodic(const Duration(seconds: 15), (_) => _revisarMotor());
     Nube.conectar('escritorio');
@@ -73,10 +75,51 @@ class _InicioState extends State<Inicio> {
     if (_motor && Comandos.juegos.isEmpty) Comandos.cargarJuegos();
   }
 
+  /// Tecla Copilot, «Hola Visión» o la bandeja: Visión aparece y empieza a escuchar
   Future<void> _activar() async {
     await windowManager.show();
     await windowManager.focus();
     _foco.requestFocus();
+    if (!_ocupado && !_escuchando) _escuchar();
+  }
+
+  void _eventoVoz(Map<String, dynamic> e) {
+    switch (e['tipo']) {
+      case 'parcial':
+        if (_escuchando) setState(() => _entrada.text = e['texto'] ?? '');
+      case 'despertar':
+        _activar();
+      case 'despertador_detenido':
+        // Windows cortó la escucha (p. ej. otro programa tomó el micrófono): se reactiva
+        if (_despertador && !_escuchando) Future.delayed(const Duration(seconds: 2), () => Oido.despertador(true));
+      case 'error':
+        setState(() => _despertador = false);
+        _sistema(Oido.explicar(Exception(e['codigo'])));
+    }
+  }
+
+  /// Dictado: escucha una frase (lo que vas diciendo aparece en el campo) y la envía al terminar
+  Future<void> _escuchar() async {
+    if (_escuchando) { await Oido.detener(); return; }
+    await Voz.callar();
+    if (_despertador) await Oido.despertador(false); // el micrófono para el dictado
+    setState(() { _escuchando = true; _estado = Estado.escuchando; _entrada.clear(); });
+    try {
+      final texto = await Oido.dictar();
+      setState(() { _escuchando = false; _estado = Estado.reposo; });
+      if (texto.trim().isNotEmpty) await _enviar(texto);
+    } catch (e) {
+      setState(() { _escuchando = false; _estado = Estado.reposo; });
+      _sistema(Oido.explicar(e));
+    } finally {
+      if (_despertador) Oido.despertador(true);
+    }
+  }
+
+  Future<void> _cambiarDespertador(bool v) async {
+    setState(() => _despertador = v);
+    await Oido.despertador(v);
+    _sistema(v ? 'Te escucho: di «Hola Visión» cuando me necesites (funciona sin internet).' : 'Dejé de escuchar «Hola Visión».');
   }
 
   void _sistema(String t) => _agregar(Mensaje(t, sistema: true));
@@ -195,8 +238,14 @@ class _InicioState extends State<Inicio> {
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert, color: Tema.tenue),
                 color: Tema.panel2,
-                onSelected: (v) => switch (v) { 'sesion' => _sesion(), 'arranque' => _arranque(!_alArrancar), _ => null },
+                onSelected: (v) => switch (v) {
+                  'sesion' => _sesion(),
+                  'arranque' => _arranque(!_alArrancar),
+                  'despertador' => _cambiarDespertador(!_despertador),
+                  _ => null
+                },
                 itemBuilder: (_) => [
+                  CheckedPopupMenuItem(value: 'despertador', checked: _despertador, child: const Text('Escuchar «Hola Visión»')),
                   PopupMenuItem(value: 'sesion', child: Text(Sesion.activa ? 'Cerrar sesión (${Sesion.email})' : 'Iniciar sesión con Google')),
                   CheckedPopupMenuItem(value: 'arranque', checked: _alArrancar, child: const Text('Abrir con Windows')),
                   if (otros.isNotEmpty) const PopupMenuDivider(),
@@ -222,6 +271,11 @@ class _InicioState extends State<Inicio> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
             child: Row(children: [
+              IconButton(
+                tooltip: _escuchando ? 'Escuchando… (toca para cortar)' : 'Hablar (o la tecla Copilot)',
+                onPressed: _ocupado ? null : _escuchar,
+                icon: Icon(_escuchando ? Icons.mic : Icons.mic_none, color: _escuchando ? Tema.acento : Tema.tenue),
+              ),
               IconButton(
                 tooltip: _profundo ? 'Modo profundo: razonamiento completo' : 'Modo automático',
                 onPressed: () => setState(() => _profundo = !_profundo),
