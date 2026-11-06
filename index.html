@@ -929,6 +929,11 @@ const MEDIA = [
   [/^(baja|bajale) (el |al )?volumen$/, 'voldown', ''],
   [/^(silencia|silencio total|mute|quita el sonido)$/, 'mute', '']
 ];
+// Al abrir un juego el puente enciende los ventiladores: refleja el estado y avisa solo si fallaron
+function fansNote(r) {
+  if (r.fans) showFans(true);
+  return r.fans === false ? ' No pude encender los ventiladores.' : '';
+}
 function showFans(on) {
   $('#fanLight').className = 'light' + (on ? ' ok' : '');
   $('#fanVal').textContent = on ? 'máximo' : 'normal';
@@ -1014,8 +1019,8 @@ function localCommand(t, retry = false) {
     const g = findGame(name);
     if (!g && bridgeUp && !retry && Date.now() - gamesLoadedAt > 30000) return loadGames().then(() => localCommand(t, true));
     if (g && admin) return post('/launch', { id: g.id, admin: true }).then(r =>
-      `Abriendo ${r.name} como administrador. Acepta el aviso de Windows en tu PC${CLOUD ? ' (solo se puede aceptar frente a la pantalla)' : ''}.`);
-    if (g) return post('/launch', { id: g.id }).then(r => g.tipo === 'programa' ? `Abriendo ${r.name} en tu PC.` : `Iniciando ${r.name} en tu PC. Que te diviertas.`);
+      `Abriendo ${r.name} como administrador. Acepta el aviso de Windows en tu PC${CLOUD ? ' (solo se puede aceptar frente a la pantalla)' : ''}.${fansNote(r)}`);
+    if (g) return post('/launch', { id: g.id }).then(r => g.tipo === 'programa' ? `Abriendo ${r.name} en tu PC.` : `Iniciando ${r.name} en tu PC. Que te diviertas.${fansNote(r)}`);
     // No está en el PC (o el PC está apagado) y lo pides desde el celular: se abre en el celular
     if (phoneGame && MOBILE) return openPhoneApp(phoneGame);
     // Un juego conocido nunca termina en una búsqueda web

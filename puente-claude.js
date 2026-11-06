@@ -228,9 +228,12 @@ function logExchange({ user, assistant, by }) {
 /* ---------- Acciones en el PC: abrir, juegos, música, multimedia, ventiladores ---------- */
 const run = (cmd, args) => spawn(cmd, args, { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
 const openUrl = url => run('rundll32', ['url.dll,FileProtocolHandler', url]);
-// Apps del menú Inicio: las que son un .exe con ruta completa (p. ej. Prism Launcher) se ejecutan directo
+// Apps del menú Inicio: las que son un .exe con ruta completa (p. ej. Prism Launcher) se ejecutan directo.
+// Si el .exe exige administrador, Windows rechaza el lanzamiento directo (EACCES): se abre con su aviso (UAC)
 const openApp = appId => /^[a-z]:\\.+\.exe$/i.test(appId)
-  ? spawn(appId, [], { cwd: path.dirname(appId), detached: true, stdio: 'ignore' }).unref()
+  ? spawn(appId, [], { cwd: path.dirname(appId), detached: true, stdio: 'ignore' })
+    .on('error', e => e.code === 'EACCES' ? openAsAdmin(appId) : console.error(`No pude abrir ${appId}:`, e.message))
+    .unref()
   : run('explorer.exe', ['shell:AppsFolder\\' + appId]);
 function powershell(script) {
   return new Promise((resolve, reject) => {
@@ -317,6 +320,10 @@ async function fans(mode) {
   fanState = result;
   return result;
 }
+// Al abrir un juego los ventiladores se encienden solos; si fallan, el juego ya se abrió igual
+const fansForGame = g => g.tipo === 'juego'
+  ? fans('on').then(r => r.on, e => { console.error('Ventiladores al abrir un juego:', e.message); return false; })
+  : undefined;
 
 // Abrir como administrador: Windows siempre pide confirmación con su aviso (UAC) en el PC, así que nadie
 // puede elevar un programa a distancia sin que alguien acepte frente a la pantalla. Hace falta la ruta del
@@ -342,7 +349,7 @@ function exePath(g) {
   return (KNOWN_EXES[g.name] || []).find(p => fs.existsSync(p)) || null;
 }
 const openAsAdmin = file => run('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command',
-  `Start-Process -FilePath '${file.replace(/'/g, "''")}' -Verb RunAs`]);
+  `Start-Process -FilePath '${file.replace(/'/g, "''")}' -WorkingDirectory '${path.dirname(file).replace(/'/g, "''")}' -Verb RunAs`]);
 
 // Búsqueda en YouTube sin clave de API: toma el primer video de la página de resultados
 async function youtubeFirst(q) {
@@ -400,10 +407,10 @@ http.createServer(async (req, res) => {
         const exe = exePath(g);
         if (!exe) return res.writeHead(400).end(JSON.stringify({ error: `No sé abrir ${g.name} como administrador.` }));
         openAsAdmin(exe);
-        return res.writeHead(200).end(JSON.stringify({ name: g.name, admin: true }));
+        return res.writeHead(200).end(JSON.stringify({ name: g.name, admin: true, fans: await fansForGame(g) }));
       }
       g.url ? openUrl(g.url) : openApp(g.app);
-      return res.writeHead(200).end(JSON.stringify({ name: g.name }));
+      return res.writeHead(200).end(JSON.stringify({ name: g.name, fans: await fansForGame(g) }));
     }
     if (req.method === 'POST' && req.url === '/play') {
       const { q, music } = await readBody(req);
