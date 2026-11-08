@@ -23,7 +23,8 @@ class Oido {
   static final _whisper = '${Platform.environment['LOCALAPPDATA']}\\Vision\\whisper';
 
   /// Escucha una frase y la devuelve como texto ('' si no dijiste nada): graba hasta que te callas y la
-  /// transcribe Whisper («small», búsqueda simple: ~1,5 s por frase en este PC)
+  /// transcribe Whisper («small», búsqueda simple: ~0,5 s por frase con el procesador; con la tarjeta
+  /// NVIDIA no es más rápido en frases cortas y la primera vez tarda ~20 s en cargar CUDA)
   static Future<String> dictar({void Function()? transcribiendo}) async {
     final cli = File('$_whisper\\whisper-cli.exe'), modelo = File('$_whisper\\ggml-small-q5_1.bin');
     if (!cli.existsSync() || !modelo.existsSync()) {
