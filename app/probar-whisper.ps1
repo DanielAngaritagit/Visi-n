@@ -14,9 +14,15 @@ for ($i = 0; $i -lt $frases.Count; $i++) {
   Read-Host "`nFrase $($i + 1): «$($frases[$i])». Presiona Enter y dila como hablas normalmente (5 s)"
   $wav = "$env:TEMP\vision-prueba-$i.wav"
   Mci 'open new type waveaudio alias rec'
-  Mci 'set rec bitspersample 16 samplespersec 16000 channels 1'
+  # Formato completo (16 kHz, mono, 16 bits): con menos datos Windows graba en otro formato y Whisper lo rechaza
+  Mci 'set rec alignment 2 bitspersample 16 samplespersec 16000 channels 1 bytespersec 32000'
   Mci 'record rec'; Write-Host '  Grabando...'; Start-Sleep 5
   Mci 'stop rec'; Mci "save rec `"$wav`""; Mci 'close rec'
+  $b = if (Test-Path $wav) { [IO.File]::ReadAllBytes($wav) } else { @() }
+  if ($b.Length -lt 32000 -or [BitConverter]::ToInt32($b, 24) -ne 16000) {
+    Write-Host "  No se grabó bien (tamaño $($b.Length)). Revisa que el micrófono esté conectado y permitido." -ForegroundColor Red
+    Read-Host 'Presiona Enter para salir'; exit
+  }
   $wavs += $wav
 }
 
@@ -33,10 +39,13 @@ foreach ($nombre in $pruebas.Keys) {
   Write-Host "`n== $nombre"
   foreach ($wav in $wavs) {
     $ctx = [math]::Min(1500, [math]::Ceiling(((Get-Item $wav).Length - 44) / 32000 * 50) + 64)
+    $err = "$env:TEMP\vision-whisper-err.txt"
     $t = Measure-Command {
-      $texto = & $pruebas[$nombre][0] -m $pruebas[$nombre][1] -l es -f $wav -nt -np --audio-ctx $ctx -t 8 --beam-size 1 --best-of 1 --prompt $prompt 2>$null
+      $texto = & $pruebas[$nombre][0] -m $pruebas[$nombre][1] -l es -f $wav -nt -np --audio-ctx $ctx -t 8 --beam-size 1 --best-of 1 --prompt $prompt 2>$err
     }
-    '  {0:N2} s  «{1}»' -f $t.TotalSeconds, (($texto -join ' ').Trim())
+    $texto = ($texto -join ' ').Trim()
+    '  {0:N2} s  «{1}»' -f $t.TotalSeconds, $texto
+    if (-not $texto) { Get-Content $err -Tail 3 | ForEach-Object { "      $_" } }  # por qué no entendió nada
   }
 }
 $wavs | Remove-Item -ErrorAction SilentlyContinue
