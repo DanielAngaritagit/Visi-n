@@ -121,10 +121,15 @@ class _InicioState extends State<Inicio> {
     setState(() { _escuchando = true; _estado = Estado.escuchando; _entrada.clear(); });
     try {
       for (var intento = 0; intento < 2; intento++) {
-        final texto = await Oido.dictar(transcribiendo: () => setState(() { _escuchando = false; _estado = Estado.pensando; }));
+        var desde = DateTime.now();
+        final texto = await Oido.dictar(transcribiendo: () {
+          desde = DateTime.now();
+          setState(() { _escuchando = false; _estado = Estado.pensando; });
+        });
+        final oido = DateTime.now().difference(desde).inMilliseconds / 1000;
         setState(() { _escuchando = false; _estado = Estado.reposo; });
         if (texto.trim().isEmpty) return;
-        if (!_soloSaludo(texto)) { await _enviar(texto); return; }
+        if (!_soloSaludo(texto)) { await _enviar(texto, 'voz a texto ${oido.toStringAsFixed(1)} s'); return; }
         if (intento > 0) return;
         // Solo dijiste «Hola Visión»: contesta y vuelve a escuchar, sin mandárselo a Claude
         await Voz.decir('Dime.');
@@ -173,12 +178,12 @@ class _InicioState extends State<Inicio> {
     }
   }
 
-  Future<void> _enviar([String? t]) async {
+  Future<void> _enviar([String? t, String? etiqueta]) async {
     final texto = (t ?? _entrada.text).trim();
     if (texto.isEmpty || _ocupado) return;
     _entrada.clear();
     await Voz.callar();
-    _agregar(Mensaje(texto, mio: true));
+    _agregar(Mensaje(texto, mio: true, etiqueta: etiqueta));
     setState(() { _ocupado = true; _estado = Estado.pensando; });
     final inicio = DateTime.now();
     try {

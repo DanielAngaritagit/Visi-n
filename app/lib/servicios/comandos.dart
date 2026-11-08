@@ -20,8 +20,8 @@ String norm(String t) {
 }
 
 String stripWake(String s) {
-  // [vbf]i[sc]i… cubre cómo Whisper a veces escribe «Visión»: «bision», «fision», «vicion», «visiña»…
-  final rx = RegExp(r'^(hola|oye|hey|ey|ok|okay|bueno|a ver|por favor|porfa|[vbf]i[sc]i(?:on|na|o|n)|jarvis)\b\s*');
+  // [vbf]i[sc]i… cubre cómo Whisper a veces escribe «Visión»: «bision», «fision», «vicion», «visiña», «visi»…
+  final rx = RegExp(r'^(hola|oye|hey|ey|ok|okay|bueno|a ver|por favor|porfa|[vbf]i[sc]i(?:on|na|o|n)?|jarvis)\b\s*');
   String prev;
   do {
     prev = s;
@@ -186,7 +186,8 @@ class Comandos {
     if (pedido == null) {
       final partes = s.split(' ');
       const verbos = ['pon', 'ponme', 'reproduce', 'reproducir', 'reproduceme', 'toca', 'tocame', 'canta', 'cantame'];
-      if (partes.length > 1 && (verbos.contains(partes.first) || (partes.first.length >= 5 && verbos.any((v) => v.length >= 5 && _similar(partes.first, v))))) {
+      // Parecido solo con «reproduce» («repruce»…): con «canta» o «toca» atrapaba «cuéntame un chiste»
+      if (partes.length > 1 && (verbos.contains(partes.first) || (partes.first.length >= 5 && verbos.any((v) => v.startsWith('reprodu') && _similar(partes.first, v))))) {
         pedido = partes.skip(1).join(' ');
       }
     }
