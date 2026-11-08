@@ -131,7 +131,9 @@ class Comandos {
     final crudo = norm(texto).replaceAll(RegExp(r'[¿?¡!.,:;]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
     var s = stripWake(crudo)
         // Whisper a veces oye «con» en vez de «pon»: «con música de Feid»
-        .replaceFirst(RegExp(r'^con (?=(la |el |un |una )?(musica|cancion|video|tema)\b)'), 'pon ');
+        .replaceFirst(RegExp(r'^con (?=(la |el |un |una )?(musica|cancion|video|tema)\b)'), 'pon ')
+        // …y escribe YouTube como «jotu», «yutu», «you tube», «yutube»…
+        .replaceAll(RegExp(r'\b(jo|yu|llu|you) ?tu(b|be|bi)?\b'), 'youtube');
     // …y «a ver» en vez de «abre»: «a ver YouTube». Decir solo un sitio («YouTube») también lo abre
     if (_sitios.containsKey(s) || (RegExp(r'\ba ver ').hasMatch(crudo) && buscarJuego(juegos, s) != null)) s = 'abre $s';
 

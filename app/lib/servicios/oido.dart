@@ -42,7 +42,7 @@ class Oido {
     final r = await Process.run(cli.path, [
       '-m', modelo.path, '-l', 'es', '-f', wav, '-nt', '-np', '--audio-ctx', '$ventana',
       '-t', '${min(8, Platform.numberOfProcessors)}', '--beam-size', '1', '--best-of', '1',
-      '--prompt', 'Hola Visión. YouTube Music, ventiladores, Claude. $nombres.',
+      '--prompt', 'Hola Visión. Abre YouTube, YouTube Music, Warzone, ventiladores, Claude. $nombres.',
     ], stdoutEncoding: utf8); // Whisper escribe en UTF-8 (sin esto: «Â¿QuÃ© hora es?»)
     File(wav).delete().ignore();
     var texto = '${r.stdout}'.replaceAll(RegExp(r'\s+'), ' ').trim();
