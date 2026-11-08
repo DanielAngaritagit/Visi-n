@@ -45,7 +45,12 @@ const today = (offset = 0) => new Date(Date.now() + offset * 864e5).toLocaleDate
 const SYSTEM = `Responde como VISIÓN, en español. Empieza con 1 o 2 frases que resuman la respuesta, porque se leerán en voz alta; ` +
   `después desarrolla solo si hace falta (markdown permitido). No narres lo que vas a hacer ("voy a revisar…"): hazlo y responde. ` +
   `Si recibes una investigación de Gemini, úsala y contrástala con tu criterio; no inventes datos. ` +
-  `Las horas, siempre en formato de 12 horas (por ejemplo «7:45 p. m.»).`;
+  `Las horas, siempre en formato de 12 horas (por ejemplo «7:45 p. m.»). ` +
+  // Lo que llega suele venir dictado: errores de transcripción y comandos que Visión no reconoció
+  `Los mensajes suelen venir dictados por voz y pueden traer errores de transcripción: interpreta la intención más ` +
+  `probable (p. ej. «Warsaw» = Warzone, «a ver YouTube» = abre YouTube). Visión abre apps, juegos, sitios y música por ` +
+  `su cuenta («abre X», «pon X»); si te llega una orden así es que no la reconoció: no busques en el cerebro, responde ` +
+  `en una frase qué entendiste y cómo pedirlo. Si el mensaje es corto o ambiguo, pregunta en una sola frase, sin listas.`;
 const BASE_ARGS = [
   '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', MODEL,
   '--append-system-prompt', SYSTEM,

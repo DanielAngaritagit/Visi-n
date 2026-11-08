@@ -65,7 +65,8 @@ Map<String, dynamic>? buscarJuego(List<Map<String, dynamic>> juegos, String q) {
       .replaceFirst(RegExp(r'^(obs|o b s)$'), 'obs studio')
       .replaceFirst(RegExp(r'^(chrome|google chrome|navegador)$'), 'google chrome')
       .replaceFirst(RegExp(r'^(cisco )?(packet|paquet|paquete) ?tracer$|^cisco$'), 'cisco packet tracer')
-      .replaceFirst(RegExp(r'\b(cod|warzone|guarzon|war zone|black ops|bo[67]|modern warfare|mw[23])\b.*$'), 'call of duty')
+      // Warzone suele llegar como «warsaw», «warzon», «guarzon», «war zone»…
+      .replaceFirst(RegExp(r'\b(cod|(?:gu|w)ar ?[sz][oa]\w*|black ops|bo[67]|modern warfare|mw[23])\b.*$'), 'call of duty')
       .replaceFirst(RegExp(r'\b(rdr2?|red dead 2)\b'), 'red dead redemption 2')
       .replaceFirst(RegExp(r'\b(dragon ?bol+|dragonball|dbz)\b'), 'dragon ball');
   final qw = _words(q);
@@ -127,9 +128,12 @@ class Comandos {
 
   /// Respuesta del comando, o null si no es un comando (entonces responde la IA)
   static Future<String?> resolver(String texto, {bool reintento = false}) async {
-    final s = stripWake(norm(texto).replaceAll(RegExp(r'[¿?¡!.,:;]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim())
+    final crudo = norm(texto).replaceAll(RegExp(r'[¿?¡!.,:;]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    var s = stripWake(crudo)
         // Whisper a veces oye «con» en vez de «pon»: «con música de Feid»
         .replaceFirst(RegExp(r'^con (?=(la |el |un |una )?(musica|cancion|video|tema)\b)'), 'pon ');
+    // …y «a ver» en vez de «abre»: «a ver YouTube». Decir solo un sitio («YouTube») también lo abre
+    if (_sitios.containsKey(s) || (RegExp(r'\ba ver ').hasMatch(crudo) && buscarJuego(juegos, s) != null)) s = 'abre $s';
 
     // Multimedia (lo que esté sonando en el PC)
     const media = {
