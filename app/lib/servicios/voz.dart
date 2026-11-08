@@ -1,14 +1,21 @@
-// Voz de Visión: lee las respuestas en voz alta con las voces de Windows (Sabina en español).
+// Voz de Visión: lee las respuestas en voz alta. Con Piper (voz neuronal, sin internet, en
+// %LOCALAPPDATA%\Vision\piper) suena natural; si no está o falla, usa las voces de Windows.
 // Las frases se encolan y se leen en orden; con Claude se empieza a hablar en cuanto llega la primera
 // frase (Locutor), sin esperar la respuesta completa. En respuestas largas solo se lee el resumen inicial.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
 class Voz {
   static final _tts = FlutterTts();
+  static const _canal = MethodChannel('vision/voz'); // reproducir / parar (windows/runner/voz_windows.cpp)
   static bool hablando = false;
   static void Function(bool)? alCambiar;
-  static final _cola = <String>[];
-  static bool _leyendo = false;
+  static final _cola = <_Frase>[];
+  static bool _leyendo = false, _conTts = false;
   static int _turno = 0; // cambia al callar: descarta lo que quedaba en la cola
 
   static Future<void> iniciar() async {
@@ -19,7 +26,11 @@ class Voz {
     final voces = (await _tts.getVoices as List?)?.cast<Map>() ?? [];
     final es = voces.where((v) => '${v['locale']}'.toLowerCase().startsWith('es')).toList();
     if (es.isNotEmpty) await _tts.setVoice({'name': '${es.first['name']}', 'locale': '${es.first['locale']}'});
+    await _Piper.iniciar();
   }
+
+  /// Cierra Piper al salir de Visión
+  static void cerrar() => _Piper.cerrar();
 
   static void _cambio(bool h) {
     if (hablando == h) return;
@@ -30,11 +41,11 @@ class Voz {
   static String _limpio(String t) =>
       t.replaceAll(RegExp(r'[*_#`>\[\]|]'), '').replaceAll(RegExp(r'https?://\S+'), 'el enlace').trim();
 
-  /// Agrega una frase a la cola de lectura
+  /// Agrega una frase a la cola de lectura (Piper empieza a generarla ya, mientras suena la anterior)
   static void encolar(String frase) {
     final t = _limpio(frase);
     if (t.isEmpty) return;
-    _cola.add(t);
+    _cola.add(_Frase(t, _Piper.sintetizar(t)));
     _leer();
   }
 
@@ -44,10 +55,28 @@ class Voz {
     final turno = _turno;
     _cambio(true);
     while (_cola.isNotEmpty && turno == _turno) {
-      await _tts.speak(_cola.removeAt(0));
+      final f = _cola.removeAt(0);
+      final wav = await f.wav;
+      if (turno != _turno) {
+        _borrar(wav);
+        break;
+      }
+      if (wav != null) {
+        await _canal.invokeMethod('reproducir', wav);
+        _borrar(wav);
+      } else {
+        _conTts = true;
+        await _tts.speak(f.texto);
+      }
     }
-    _leyendo = false;
-    if (turno == _turno) _cambio(false);
+    if (turno == _turno) {
+      _leyendo = false;
+      _cambio(false);
+    }
+  }
+
+  static void _borrar(String? wav) {
+    if (wav != null) File(wav).delete().ignore();
   }
 
   /// Dice un texto completo (comandos): corta lo anterior y lee solo el resumen si es largo
@@ -60,9 +89,16 @@ class Voz {
   // app (acceso a memoria inválido). Para interrumpir se usa pause(), que lo deja usable.
   static Future<void> callar() async {
     _turno++;
+    for (final f in _cola) {
+      f.wav.then(_borrar);
+    }
     _cola.clear();
     _leyendo = false;
-    if (hablando) await _tts.pause();
+    if (hablando) {
+      await _canal.invokeMethod('parar');
+      if (_conTts) await _tts.pause();
+    }
+    _conTts = false;
     _cambio(false);
   }
 
@@ -110,4 +146,62 @@ class Locutor {
       Voz.encolar('Te dejo el detalle completo en pantalla.');
     }
   }
+}
+
+class _Frase {
+  _Frase(this.texto, this.wav);
+  final String texto;
+  final Future<String?> wav; // null: se lee con la voz de Windows
+}
+
+/// Piper queda abierto con la voz cargada: recibe una frase por línea y responde con la ruta del WAV
+class _Piper {
+  static final _dir = '${Platform.environment['LOCALAPPDATA']}\\Vision\\piper';
+  // Voz elegida en voz.txt (p. ej. «es_MX-ald-medium»); si no, la primera instalada de esta lista
+  static const _preferidas = ['es_MX-claude-high', 'es_MX-ald-medium', 'es_AR-daniela-high'];
+  static Process? _proceso;
+  static final _esperando = <Completer<String?>>[];
+
+  static Future<void> iniciar() async {
+    final exe = File('$_dir\\piper.exe');
+    if (!exe.existsSync()) return;
+    final elegida = File('$_dir\\voz.txt');
+    final nombres = [if (elegida.existsSync()) elegida.readAsStringSync().trim(), ..._preferidas];
+    final modelo = nombres.map((n) => '$_dir\\$n.onnx').where((m) => File(m).existsSync()).firstOrNull;
+    if (modelo == null) return;
+    final salida = Directory('${Directory.systemTemp.path}\\vision-voz')..createSync(recursive: true);
+    try {
+      final p = await Process.start(exe.path, ['-m', modelo, '--output_dir', salida.path, '--sentence_silence', '0.1'],
+          workingDirectory: _dir);
+      p.stdin.encoding = utf8; // tildes y eñes
+      p.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((linea) {
+        if (linea.trim().toLowerCase().endsWith('.wav') && _esperando.isNotEmpty) _esperando.removeAt(0).complete(linea.trim());
+      });
+      p.stderr.drain<void>();
+      p.exitCode.then((_) {
+        // Si Piper se cae, lo pendiente y lo que venga se lee con la voz de Windows
+        _proceso = null;
+        for (final c in _esperando) {
+          c.complete(null);
+        }
+        _esperando.clear();
+      });
+      _proceso = p;
+    } catch (_) {}
+  }
+
+  static Future<String?> sintetizar(String texto) {
+    final p = _proceso;
+    if (p == null) return Future.value(null);
+    final c = Completer<String?>();
+    _esperando.add(c);
+    p.stdin.writeln(texto.replaceAll(RegExp(r'\s+'), ' '));
+    // Trabado: se cierra (si no, los WAV siguientes llegarían desfasados) y sigue la voz de Windows
+    return c.future.timeout(const Duration(seconds: 20), onTimeout: () {
+      cerrar();
+      return null;
+    });
+  }
+
+  static void cerrar() => _proceso?.kill();
 }

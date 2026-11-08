@@ -63,6 +63,12 @@ VozWindows::VozWindows(flutter::BinaryMessenger* messenger, HWND ventana)
       if (estado_->operacion) estado_->operacion.Cancel();
       estado_->cortarGrabacion = true;  // la grabación termina y entrega lo que ya dijiste
       resultado->Success();
+    } else if (metodo == "reproducir") {
+      const auto* ruta = std::get_if<std::string>(llamada.arguments());
+      Reproducir(ruta ? *ruta : "", std::shared_ptr<Resultado>(resultado.release()));
+    } else if (metodo == "parar") {
+      PlaySoundW(nullptr, nullptr, 0);  // corta lo que esté sonando; su «reproducir» termina enseguida
+      resultado->Success();
     } else if (metodo == "despertador") {
       const auto* activar = std::get_if<bool>(llamada.arguments());
       Despertador(activar && *activar);
@@ -309,6 +315,14 @@ void VozWindows::Grabar(std::shared_ptr<Resultado> resultado) {
     }
     e->grabando = false;
     Publicar([resultado, ruta] { resultado->Success(EncodableValue(ruta)); });
+  }).detach();
+}
+
+// Reproduce un WAV (la voz de Piper) y responde cuando termina de sonar (o cuando lo corta «parar»)
+void VozWindows::Reproducir(const std::string& ruta, std::shared_ptr<Resultado> resultado) {
+  std::thread([this, archivo = to_hstring(ruta), resultado] {
+    PlaySoundW(archivo.c_str(), nullptr, SND_FILENAME | SND_SYNC | SND_NODEFAULT);
+    Publicar([resultado] { resultado->Success(); });
   }).detach();
 }
 

@@ -4,6 +4,7 @@
 //   dictar      → dictado con el reconocedor de Windows (requiere «Reconocimiento de voz en línea»)
 //   detener     → corta la grabación o el dictado en curso
 //   despertador → true/false: escucha sin parar SOLO «Hola Visión» / «Oye Visión» (reconocedor de Windows, sin internet)
+//   reproducir  → reproduce un WAV (la voz de Piper) y responde al terminar · parar → corta lo que suena
 // Eventos «vision/voz/eventos»: {tipo: "parcial", texto}, {tipo: "despertar"}, {tipo: "hablando"}.
 #ifndef RUNNER_VOZ_WINDOWS_H_
 #define RUNNER_VOZ_WINDOWS_H_
@@ -17,6 +18,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 // Mensaje que lleva los resultados del reconocedor (que llegan en otro hilo) al hilo de la ventana
@@ -38,6 +40,7 @@ class VozWindows {
   void Dictar(std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>> resultado);
   void Grabar(std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>> resultado);
   void Despertador(bool activar);
+  void Reproducir(const std::string& ruta, std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>> resultado);
 
   HWND ventana_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> canal_;

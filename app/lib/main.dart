@@ -73,6 +73,7 @@ void _crearBandeja() {
   salir.addListener((e) async {
     if (e is! bandeja.MenuItemClickedEvent) return;
     await hotKeyManager.unregisterAll();
+    Voz.cerrar();
     icono.setVisible(false);
     await windowManager.setPreventClose(false);
     await windowManager.destroy();
