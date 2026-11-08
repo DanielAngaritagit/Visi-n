@@ -15,7 +15,9 @@ import 'servicios/voz.dart';
 import 'ui/inicio.dart';
 import 'ui/tema.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
+  // Al iniciar Windows arranca con --oculto: solo el ícono en la bandeja, lista para la tecla Copilot
+  final oculto = args.contains('--oculto');
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('es');
   await Sesion.cargar();
@@ -32,13 +34,14 @@ Future<void> main() async {
     ),
     () async {
       await windowManager.setPreventClose(true); // cerrar = ocultar en la bandeja
+      if (oculto) return;
       await windowManager.show();
       await windowManager.focus();
     },
   );
 
-  // Abrir con Windows (se activa desde el menú de la app)
-  launchAtStartup.setup(appName: 'VISIÓN', appPath: Platform.resolvedExecutable);
+  // Abrir con Windows (se activa desde el menú de la app o al instalarla)
+  launchAtStartup.setup(appName: 'VISIÓN', appPath: Platform.resolvedExecutable, args: ['--oculto']);
 
   // Tecla Copilot (Windows la envía como Win + Shift + F23) y Ctrl + Alt + V como alternativa
   await hotKeyManager.unregisterAll();

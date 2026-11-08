@@ -28,9 +28,12 @@ bool FlutterWindow::OnCreate() {
   voz_ = std::make_unique<VozWindows>(flutter_controller_->engine()->messenger(), GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
-  });
+  // Con --oculto (inicio de Windows) la ventana no aparece: Visión espera en la bandeja
+  if (!wcsstr(::GetCommandLineW(), L"--oculto")) {
+    flutter_controller_->engine()->SetNextFrameCallback([&]() {
+      this->Show();
+    });
+  }
 
   // Flutter can complete the first frame before the "show window" callback is
   // registered. The following call ensures a frame is pending to ensure the

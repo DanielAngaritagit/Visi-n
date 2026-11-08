@@ -38,6 +38,8 @@ target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 # Voz de entrada (voz_windows.cpp): C++/WinRT del SDK de Windows, con corrutinas de C++20
 target_link_libraries(${BINARY_NAME} PRIVATE "windowsapp.lib" "winmm.lib")
 target_compile_features(${BINARY_NAME} PRIVATE cxx_std_20)
+# Los .cpp están en UTF-8: sin esto «L"visión"» se compila como «visiÃ³n» (título, frases de «Hola Visión»)
+target_compile_options(${BINARY_NAME} PRIVATE /utf-8)
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
