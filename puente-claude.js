@@ -451,6 +451,8 @@ http.createServer(async (req, res) => {
       // Respuesta en vivo: una línea JSON por fragmento ({text} / {reset}) y al final {done, text} o {error}
       const body = await readBody(req);
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
+      // Confirma ya que recibió la pregunta: si Claude estaba dormido tarda en escribir y la app no debe rendirse
+      res.flushHeaders();
       const send = o => res.write(JSON.stringify(o) + '\n');
       try {
         const text = await askClaude({

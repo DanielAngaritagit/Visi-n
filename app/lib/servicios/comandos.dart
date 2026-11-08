@@ -20,7 +20,8 @@ String norm(String t) {
 }
 
 String stripWake(String s) {
-  final rx = RegExp(r'^(hola|oye|hey|ey|ok|okay|bueno|a ver|por favor|porfa|vision|fision|bision|vicion|jarvis)\b\s*');
+  // [vbf]i[sc]i… cubre cómo Whisper a veces escribe «Visión»: «bision», «fision», «vicion», «visiña»…
+  final rx = RegExp(r'^(hola|oye|hey|ey|ok|okay|bueno|a ver|por favor|porfa|[vbf]i[sc]i(?:on|na|o|n)|jarvis)\b\s*');
   String prev;
   do {
     prev = s;

@@ -120,9 +120,17 @@ class _InicioState extends State<Inicio> {
     if (_despertador) await Oido.despertador(false); // el micrófono para el dictado
     setState(() { _escuchando = true; _estado = Estado.escuchando; _entrada.clear(); });
     try {
-      final texto = await Oido.dictar(transcribiendo: () => setState(() { _escuchando = false; _estado = Estado.pensando; }));
-      setState(() { _escuchando = false; _estado = Estado.reposo; });
-      if (texto.trim().isNotEmpty) await _enviar(texto);
+      for (var intento = 0; intento < 2; intento++) {
+        final texto = await Oido.dictar(transcribiendo: () => setState(() { _escuchando = false; _estado = Estado.pensando; }));
+        setState(() { _escuchando = false; _estado = Estado.reposo; });
+        if (texto.trim().isEmpty) return;
+        if (!_soloSaludo(texto)) { await _enviar(texto); return; }
+        if (intento > 0) return;
+        // Solo dijiste «Hola Visión»: contesta y vuelve a escuchar, sin mandárselo a Claude
+        await Voz.decir('Dime.');
+        while (Voz.hablando) { await Future.delayed(const Duration(milliseconds: 100)); }
+        setState(() { _escuchando = true; _estado = Estado.escuchando; });
+      }
     } catch (e) {
       setState(() { _escuchando = false; _estado = Estado.reposo; });
       _sistema(Oido.explicar(e));
@@ -130,6 +138,9 @@ class _InicioState extends State<Inicio> {
       if (_despertador) Oido.despertador(true);
     }
   }
+
+  bool _soloSaludo(String t) =>
+      stripWake(norm(t).replaceAll(RegExp(r'[¿?¡!.,:;]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim()).isEmpty;
 
   Future<void> _cambiarDespertador(bool v) async {
     setState(() => _despertador = v);
