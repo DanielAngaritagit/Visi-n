@@ -57,7 +57,7 @@ class _InicioState extends State<Inicio> {
     Nube.conectar('escritorio');
     launchAtStartup.isEnabled().then((v) => setState(() => _alArrancar = v));
     _sistema(Sesion.activa
-        ? 'Hola${Sesion.email != null ? ', ${Sesion.email}' : ''}. Escríbeme o pulsa la tecla Copilot.'
+        ? 'Hola${Sesion.nombre != null ? ', ${Sesion.nombre}' : ''}. Escríbeme, di «Hola Visión» o pulsa la tecla Copilot.'
         : 'Hola. Funciono con el motor de este PC; inicia sesión (arriba a la derecha) para conectar tus otros dispositivos.');
   }
 
@@ -325,6 +325,7 @@ class _InicioState extends State<Inicio> {
                   focusNode: _foco,
                   autofocus: true,
                   onSubmitted: (_) => _enviar(),
+                  onChanged: (t) { if (t.length == 1) _despertarClaude(); }, // Claude arranca mientras escribes
                   decoration: const InputDecoration(hintText: 'Escribe un comando o una pregunta…'),
                 ),
               ),

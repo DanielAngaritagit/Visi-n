@@ -15,6 +15,7 @@ class Sesion {
   static const _almacen = FlutterSecureStorage();
   static String? token;
   static String? email;
+  static String? nombre; // tu nombre en Google, para saludarte
 
   static bool get activa => token != null;
   static Map<String, String> get cabeceras => {
@@ -25,6 +26,7 @@ class Sesion {
   static Future<void> cargar() async {
     token = await _almacen.read(key: 'token');
     email = await _almacen.read(key: 'email');
+    nombre = await _almacen.read(key: 'nombre');
   }
 
   static String _aleatorio(int bytes) {
@@ -46,7 +48,7 @@ class Sesion {
       'client_id': googleDesktopClientId,
       'redirect_uri': redirect,
       'response_type': 'code',
-      'scope': 'openid email',
+      'scope': 'openid email profile',
       'code_challenge': desafio,
       'code_challenge_method': 'S256',
       'state': estado,
@@ -89,8 +91,14 @@ class Sesion {
     if (s.statusCode != 200) throw Exception(j['error'] ?? 'Visión no aceptó el inicio de sesión.');
     token = j['token'];
     email = j['email'];
+    // El nombre viene en el mismo ID token (recién entregado por Google por HTTPS; solo se usa para saludar)
+    try {
+      final datos = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize((idToken as String).split('.')[1])))) as Map;
+      nombre = datos['given_name'] as String?;
+    } catch (_) {}
     await _almacen.write(key: 'token', value: token);
     await _almacen.write(key: 'email', value: email);
+    await _almacen.write(key: 'nombre', value: nombre);
   }
 
   static Future<void> cerrar() async {
@@ -99,6 +107,7 @@ class Sesion {
     }
     token = null;
     email = null;
+    nombre = null;
     await _almacen.deleteAll();
   }
 }
