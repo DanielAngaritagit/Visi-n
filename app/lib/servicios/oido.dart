@@ -34,7 +34,7 @@ class Oido {
     if (wav.isEmpty) return '';
     transcribiendo?.call();
     // Pista de vocabulario: así escribe bien tus juegos y programas («Tenkaichi», «pgAdmin»…)
-    final nombres = Comandos.juegos.map((g) => g['name']).take(30).join(', ');
+    final nombres = [..._vocabulario(), ...Comandos.juegos.map((g) => '${g['name']}').take(30)].join(', ');
     // Whisper procesa por defecto una ventana de 30 s; ajustarla al largo real del audio (50 por segundo,
     // más margen) la hace ~3 veces más rápida con la misma precisión
     final segundos = (File(wav).lengthSync() - 44) / 32000;
@@ -50,6 +50,17 @@ class Oido {
     if (RegExp(r'^(gracias por ver|subt[ií]tulos|amara\.org|¡?suscr[ií]bete|\[.*\]|\(.*\))', caseSensitive: false).hasMatch(texto)) texto = '';
     return texto;
   }
+  /// Tus palabras (artistas, nombres, apodos) en %LOCALAPPDATA%\Vision\vocabulario.txt, una por línea:
+  /// así Whisper escribe «Feid» y no «Fred». Las líneas con # son comentarios.
+  static List<String> _vocabulario() {
+    final f = File('${Platform.environment['LOCALAPPDATA']}\\Vision\\vocabulario.txt');
+    if (!f.existsSync()) {
+      f.writeAsStringSync('# Palabras que Visión debe reconocer bien: artistas, nombres, apodos… una por línea.\n'
+          '# Los cambios se notan en la siguiente frase que digas.\nFeid\n');
+    }
+    return f.readAsLinesSync().map((l) => l.trim()).where((l) => l.isNotEmpty && !l.startsWith('#')).take(40).toList();
+  }
+
   static Future<void> detener() => _canal.invokeMethod('detener');
   static Future<void> despertador(bool activar) => _canal.invokeMethod('despertador', activar);
 

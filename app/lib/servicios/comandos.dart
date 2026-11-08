@@ -127,7 +127,9 @@ class Comandos {
 
   /// Respuesta del comando, o null si no es un comando (entonces responde la IA)
   static Future<String?> resolver(String texto, {bool reintento = false}) async {
-    final s = stripWake(norm(texto).replaceAll(RegExp(r'[¿?¡!.,:;]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim());
+    final s = stripWake(norm(texto).replaceAll(RegExp(r'[¿?¡!.,:;]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim())
+        // Whisper a veces oye «con» en vez de «pon»: «con música de Feid»
+        .replaceFirst(RegExp(r'^con (?=(la |el |un |una )?(musica|cancion|video|tema)\b)'), 'pon ');
 
     // Multimedia (lo que esté sonando en el PC)
     const media = {
