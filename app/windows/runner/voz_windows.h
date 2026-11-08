@@ -28,6 +28,8 @@ class VozWindows {
   ~VozWindows();
   // Ejecuta lo pendiente en el hilo de la ventana (lo llama FlutterWindow al recibir kMensajeVoz)
   void Despachar();
+  // Envía {tipo} a la app por el canal de eventos (p. ej. "atajo" al presionar la tecla Copilot)
+  void Avisar(const char* tipo) { Evento({{flutter::EncodableValue("tipo"), flutter::EncodableValue(tipo)}}); }
   struct Estado;  // objetos WinRT (en el .cpp, para no arrastrar sus encabezados)
 
  private:

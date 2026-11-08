@@ -43,16 +43,14 @@ Future<void> main(List<String> args) async {
   // Abrir con Windows (se activa desde el menú de la app o al instalarla)
   launchAtStartup.setup(appName: 'VISIÓN', appPath: Platform.resolvedExecutable, args: ['--oculto']);
 
-  // Tecla Copilot (Windows la envía como Win + Shift + F23) y Ctrl + Alt + V como alternativa
+  // Ctrl + Alt + V (la tecla Copilot la atrapa el runner: windows/runner/flutter_window.cpp)
   await hotKeyManager.unregisterAll();
-  for (final atajo in [
-    HotKey(key: PhysicalKeyboardKey.f23, modifiers: [HotKeyModifier.meta, HotKeyModifier.shift], scope: HotKeyScope.system),
-    HotKey(key: PhysicalKeyboardKey.keyV, modifiers: [HotKeyModifier.control, HotKeyModifier.alt], scope: HotKeyScope.system),
-  ]) {
-    try {
-      await hotKeyManager.register(atajo, keyDownHandler: (_) => Inicio.activar?.call());
-    } catch (_) {}
-  }
+  try {
+    await hotKeyManager.register(
+      HotKey(key: PhysicalKeyboardKey.keyV, modifiers: [HotKeyModifier.control, HotKeyModifier.alt], scope: HotKeyScope.system),
+      keyDownHandler: (_) => Inicio.activar?.call(),
+    );
+  } catch (_) {}
 
   _crearBandeja();
   runApp(const VisionApp());

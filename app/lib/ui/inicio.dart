@@ -101,7 +101,7 @@ class _InicioState extends State<Inicio> {
         if (_escuchando) setState(() => _entrada.text = e['texto'] ?? '');
       case 'hablando':
         if (_escuchando) setState(() => _entrada.text = 'Te escucho…');
-      case 'despertar':
+      case 'despertar' || 'atajo': // «Hola Visión» o la tecla Copilot
         _activar();
       case 'despertador_detenido':
         // Windows cortó la escucha (p. ej. otro programa tomó el micrófono): se reactiva
