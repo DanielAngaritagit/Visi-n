@@ -1,19 +1,26 @@
-// Motor de Visión en este PC (el puente con Claude Code, tu cerebro, juegos, ventiladores y multimedia).
-// La app de escritorio le habla directo, igual que la versión web en localhost.
+// Motor de Visión en tu PC (el puente con Claude Code, tu cerebro, juegos, ventiladores y multimedia).
+// La app de escritorio le habla directo, igual que la versión web en localhost; el celular llega a él por
+// la nube (/api/pc/*, con tu sesión), que lo reenvía por el enlace del agente del PC.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
 import '../config.dart';
+import 'sesion.dart';
 
 class Motor {
-  // El puente solo acepta peticiones de Visión en este equipo
-  static const _cabeceras = {'Content-Type': 'application/json', 'Origin': 'http://localhost'};
+  static bool get remoto => Platform.isAndroid;
+  static String get _base => remoto ? '$nubeUrl/api/pc' : motorUrl;
+  // El puente solo acepta peticiones de Visión en el propio PC
+  static Map<String, String> get _cabeceras =>
+      remoto ? Sesion.cabeceras : const {'Content-Type': 'application/json', 'Origin': 'http://localhost'};
 
   static Future<Map<String, dynamic>?> estado() async {
+    if (remoto && !Sesion.activa) return null;
     try {
-      final r = await http.get(Uri.parse('$motorUrl/status'), headers: _cabeceras).timeout(const Duration(seconds: 4));
+      final r = await http.get(Uri.parse('$_base/status'), headers: _cabeceras).timeout(Duration(seconds: remoto ? 10 : 4));
       return r.statusCode == 200 ? jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic> : null;
     } catch (_) {
       return null;
@@ -21,14 +28,14 @@ class Motor {
   }
 
   static Future<List<Map<String, dynamic>>> juegos() async {
-    final r = await http.get(Uri.parse('$motorUrl/games'), headers: _cabeceras).timeout(const Duration(seconds: 30));
+    final r = await http.get(Uri.parse('$_base/games'), headers: _cabeceras).timeout(const Duration(seconds: 30));
     if (r.statusCode != 200) throw Exception('El motor no respondió.');
     return (jsonDecode(utf8.decode(r.bodyBytes)) as List).cast<Map<String, dynamic>>();
   }
 
   static Future<Map<String, dynamic>> post(String ruta, [Map<String, dynamic> datos = const {}]) async {
     final r = await http
-        .post(Uri.parse('$motorUrl$ruta'), headers: _cabeceras, body: jsonEncode(datos))
+        .post(Uri.parse('$_base$ruta'), headers: _cabeceras, body: jsonEncode(datos))
         .timeout(const Duration(seconds: 60));
     final cuerpo = utf8.decode(r.bodyBytes);
     final j = cuerpo.isEmpty ? <String, dynamic>{} : jsonDecode(cuerpo);
@@ -38,12 +45,17 @@ class Motor {
 
   /// Claude en vivo: emite el texto acumulado a medida que llega; `null` si empieza un mensaje nuevo.
   static Stream<String?> chat(String mensaje, {bool profundo = false}) async* {
-    final peticion = http.Request('POST', Uri.parse('$motorUrl/chat'))
+    final peticion = http.Request('POST', Uri.parse('$_base/chat'))
       ..headers.addAll(_cabeceras)
       ..body = jsonEncode({'message': mensaje, 'deep': profundo});
     final cliente = http.Client();
     try {
       final r = await cliente.send(peticion).timeout(const Duration(seconds: 15));
+      // La nube responde con un error JSON si el PC no está conectado
+      if (r.statusCode != 200) {
+        final j = jsonDecode(await r.stream.bytesToString()) as Map;
+        throw Exception(j['error'] ?? 'Tu PC no respondió.');
+      }
       var texto = '';
       await for (final linea in r.stream.transform(utf8.decoder).transform(const LineSplitter())) {
         if (linea.trim().isEmpty) continue;

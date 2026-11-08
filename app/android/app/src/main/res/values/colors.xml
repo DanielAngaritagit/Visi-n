@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fondo de Visión (Tema.fondo) -->
+    <color name="fondo_vision">#07050A</color>
+</resources>

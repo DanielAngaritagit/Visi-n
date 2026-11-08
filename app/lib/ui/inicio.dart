@@ -1,12 +1,14 @@
-// Pantalla principal de Visión para escritorio: estado del motor y de la nube, el orbe, la conversación
-// (respuestas de Claude en vivo) y la barra para escribir. Recibe órdenes de tus otros dispositivos.
+// Pantalla principal de Visión (escritorio y celular): estado del motor (tu PC) y de la nube, el orbe, la
+// conversación (respuestas de Claude en vivo) y la barra para escribir. Recibe órdenes de tus otros dispositivos.
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../servicios/celular.dart';
 import '../servicios/comandos.dart';
 import '../servicios/motor.dart';
 import '../servicios/nube.dart';
@@ -53,13 +55,24 @@ class _InicioState extends State<Inicio> {
     _subs.add(Nube.ordenes.stream.listen(_orden));
     _subs.add(Oido.eventos.listen(_eventoVoz));
     _revisarMotor();
-    _reloj = Timer.periodic(const Duration(seconds: 15), (_) => _revisarMotor());
-    Nube.conectar('escritorio');
-    launchAtStartup.isEnabled().then((v) => setState(() => _alArrancar = v));
-    _sistema(Sesion.activa
-        ? 'Hola${Sesion.nombre != null ? ', ${Sesion.nombre}' : ''}. Escríbeme, di «Hola Visión» o pulsa la tecla Copilot.'
-        : 'Hola. Funciono con el motor de este PC; inicia sesión (arriba a la derecha) para conectar tus otros dispositivos.');
+    // En el celular el estado del PC llega por la nube: se consulta con menos frecuencia
+    _reloj = Timer.periodic(Duration(seconds: _celular ? 30 : 15), (_) => _revisarMotor());
+    Nube.conectar(_celular ? 'android' : 'escritorio');
+    if (_celular) {
+      Celular.cargarApps();
+    } else {
+      launchAtStartup.isEnabled().then((v) => setState(() => _alArrancar = v));
+    }
+    final hola = 'Hola${Sesion.nombre != null ? ', ${Sesion.nombre}' : ''}.';
+    _sistema(switch ((Sesion.activa, _celular)) {
+      (true, false) => '$hola Escríbeme, di «Hola Visión» o pulsa la tecla Copilot.',
+      (false, false) => 'Hola. Funciono con el motor de este PC; inicia sesión (arriba a la derecha) para conectar tus otros dispositivos.',
+      (true, true) => '$hola Toca el micrófono o escríbeme. Abro tus apps, pongo música y llego a tu PC.',
+      (false, true) => 'Hola. Inicia sesión con Google (menú ⋮ arriba a la derecha) para conectarte con tu PC y tu cerebro.',
+    });
   }
+
+  static final _celular = Platform.isAndroid;
 
   @override
   void dispose() {
@@ -89,9 +102,11 @@ class _InicioState extends State<Inicio> {
   /// Tecla Copilot, «Hola Visión» o la bandeja: Visión aparece y empieza a escuchar
   Future<void> _activar() async {
     _despertarClaude();
-    await windowManager.show();
-    await windowManager.focus();
-    _foco.requestFocus();
+    if (!_celular) {
+      await windowManager.show();
+      await windowManager.focus();
+      _foco.requestFocus();
+    }
     if (!_ocupado && !_escuchando) _escuchar();
   }
 
@@ -172,7 +187,10 @@ class _InicioState extends State<Inicio> {
         if (texto != null) { _agregar(Mensaje(texto, etiqueta: 'desde $de')); _activar(); }
       case 'abrir':
         final url = orden['url'] as String?;
-        if (url != null) { launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication); _sistema('$de abrió $url en este PC.'); }
+        if (url != null) {
+          launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+          _sistema('$de abrió $url en este ${_celular ? 'celular' : 'PC'}.');
+        }
       case 'escuchar':
         _activar();
     }
@@ -193,8 +211,21 @@ class _InicioState extends State<Inicio> {
         if (respuesta.isNotEmpty) { _agregar(Mensaje(respuesta)); Voz.decir(respuesta); }
         return;
       }
-      // 2. Claude en vivo por el motor
-      if (!_motor) throw Exception('El motor de este PC no responde. Arranca solo con Windows; si acabas de encender el equipo, espera unos segundos.');
+      // 2. Con el PC apagado (o sin motor): Gemini con la copia de tu cerebro en la nube
+      if (!_motor) {
+        if (!Sesion.activa) {
+          throw Exception(_celular
+              ? 'Inicia sesión con Google (menú ⋮) para hablar con Claude en tu PC.'
+              : 'El motor de este PC no responde. Arranca solo con Windows; si acabas de encender el equipo, espera unos segundos.');
+        }
+        final (respuesta, origen) = await Nube.preguntarCerebro(texto, norm(texto));
+        final segundos = DateTime.now().difference(inicio).inMilliseconds / 1000;
+        _agregar(Mensaje(respuesta, etiqueta: '$origen · ${segundos.toStringAsFixed(1)} s'));
+        Voz.decir(respuesta);
+        Nube.guardarHistorial(texto, respuesta, origen);
+        return;
+      }
+      // 3. Claude en vivo por el motor de tu PC
       final burbuja = Mensaje('…');
       _agregar(burbuja);
       var final_ = '';
@@ -229,14 +260,16 @@ class _InicioState extends State<Inicio> {
       Nube.desconectar();
       await Sesion.cerrar();
       setState(() => _dispositivos = []);
-      _sistema('Sesión cerrada. Sigo funcionando con el motor de este PC.');
+      _sistema(_celular ? 'Sesión cerrada.' : 'Sesión cerrada. Sigo funcionando con el motor de este PC.');
+      _revisarMotor();
       return;
     }
-    _sistema('Abrí tu navegador para iniciar sesión con Google…');
+    _sistema('Abrí tu navegador para iniciar sesión con Google…${_celular ? ' Al terminar, vuelve a Visión.' : ''}');
     try {
       await Sesion.iniciar();
-      await _activar();
-      Nube.conectar('escritorio');
+      if (!_celular) await _activar();
+      Nube.conectar(_celular ? 'android' : 'escritorio');
+      _revisarMotor();
       _sistema('Sesión iniciada: ${Sesion.email}. Ya estás conectado con tus otros dispositivos.');
       setState(() {});
     } catch (e) {
@@ -268,11 +301,14 @@ class _InicioState extends State<Inicio> {
             child: Row(children: [
               const Text('V.I.S.I.Ó.N', style: TextStyle(letterSpacing: 4, fontWeight: FontWeight.bold, color: Tema.texto)),
               const SizedBox(width: 16),
-              _luz(_motor, _motor ? 'Motor · $_host' : 'Motor apagado'),
-              const SizedBox(width: 14),
-              _luz(Sesion.activa && _dispositivos.isNotEmpty,
-                  !Sesion.activa ? 'Sin sesión' : _dispositivos.isEmpty ? 'Nube desconectada' : 'Nube · ${otros.length} dispositivo${otros.length == 1 ? '' : 's'} más'),
-              const Spacer(),
+              // Si no cabe (celular), el estado baja a una segunda línea
+              Expanded(
+                child: Wrap(spacing: 14, runSpacing: 4, children: [
+                  _luz(_motor, _celular ? (_motor ? 'PC · $_host' : 'PC apagado') : (_motor ? 'Motor · $_host' : 'Motor apagado')),
+                  _luz(Sesion.activa && _dispositivos.isNotEmpty,
+                      !Sesion.activa ? 'Sin sesión' : _dispositivos.isEmpty ? 'Nube desconectada' : 'Nube · ${otros.length} dispositivo${otros.length == 1 ? '' : 's'} más'),
+                ]),
+              ),
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert, color: Tema.tenue),
                 color: Tema.panel2,
@@ -283,9 +319,10 @@ class _InicioState extends State<Inicio> {
                   _ => null
                 },
                 itemBuilder: (_) => [
-                  CheckedPopupMenuItem(value: 'despertador', checked: _despertador, child: const Text('Escuchar «Hola Visión»')),
+                  if (Oido.tieneDespertador)
+                    CheckedPopupMenuItem(value: 'despertador', checked: _despertador, child: const Text('Escuchar «Hola Visión»')),
                   PopupMenuItem(value: 'sesion', child: Text(Sesion.activa ? 'Cerrar sesión (${Sesion.email})' : 'Iniciar sesión con Google')),
-                  CheckedPopupMenuItem(value: 'arranque', checked: _alArrancar, child: const Text('Abrir con Windows')),
+                  if (!_celular) CheckedPopupMenuItem(value: 'arranque', checked: _alArrancar, child: const Text('Abrir con Windows')),
                   if (otros.isNotEmpty) const PopupMenuDivider(),
                   for (final d in otros) PopupMenuItem(enabled: false, child: Text('● ${d.nombre} (${d.tipo})', style: const TextStyle(color: Tema.tenue))),
                 ],
@@ -293,7 +330,8 @@ class _InicioState extends State<Inicio> {
             ]),
           ),
           // Orbe y estado
-          SizedBox(height: 210, child: Orbe(estado: _estado)),
+          // Más bajo en pantallas cortas (celular acostado, teclado abierto), para dejar sitio a la conversación
+          SizedBox(height: (MediaQuery.sizeOf(context).height * 0.26).clamp(110.0, 210.0), child: Orbe(estado: _estado)),
           Text(_estado.etiqueta.toUpperCase(), style: const TextStyle(color: Tema.acento, letterSpacing: 3, fontSize: 12)),
           const SizedBox(height: 8),
           // Conversación
@@ -310,7 +348,7 @@ class _InicioState extends State<Inicio> {
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
             child: Row(children: [
               IconButton(
-                tooltip: _escuchando ? 'Escuchando… (toca para cortar)' : 'Hablar (o la tecla Copilot)',
+                tooltip: _escuchando ? 'Escuchando… (toca para cortar)' : _celular ? 'Hablar' : 'Hablar (o la tecla Copilot)',
                 onPressed: _ocupado ? null : _escuchar,
                 icon: Icon(_escuchando ? Icons.mic : Icons.mic_none, color: _escuchando ? Tema.acento : Tema.tenue),
               ),
@@ -323,7 +361,7 @@ class _InicioState extends State<Inicio> {
                 child: TextField(
                   controller: _entrada,
                   focusNode: _foco,
-                  autofocus: true,
+                  autofocus: !_celular, // en el celular el teclado taparía media pantalla al abrir
                   onSubmitted: (_) => _enviar(),
                   onChanged: (t) { if (t.length == 1) _despertarClaude(); }, // Claude arranca mientras escribes
                   decoration: const InputDecoration(hintText: 'Escribe un comando o una pregunta…'),

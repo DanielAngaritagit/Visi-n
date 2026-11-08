@@ -95,8 +95,9 @@ class Voz {
     _cola.clear();
     _leyendo = false;
     if (hablando) {
-      await _canal.invokeMethod('parar');
-      if (_conTts) await _tts.pause();
+      if (Platform.isWindows) await _canal.invokeMethod('parar');
+      // En Android stop() funciona bien (el problema de stop() es solo del plugin en Windows)
+      if (_conTts) await (Platform.isAndroid ? _tts.stop() : _tts.pause());
     }
     _conTts = false;
     _cambio(false);
@@ -163,6 +164,7 @@ class _Piper {
   static final _esperando = <Completer<String?>>[];
 
   static Future<void> iniciar() async {
+    if (!Platform.isWindows) return;
     final exe = File('$_dir\\piper.exe');
     if (!exe.existsSync()) return;
     final elegida = File('$_dir\\voz.txt');

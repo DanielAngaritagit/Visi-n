@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:intl/intl.dart';
 import 'package:web_socket_channel/io.dart';
 
 import '../config.dart';
@@ -37,6 +38,57 @@ class Nube {
         .catchError((_) => http.Response('', 500));
   }
 
+  /// Primer video de YouTube para una búsqueda: {id, title} (para ponerlo en el celular)
+  static Future<Map<String, dynamic>> youtube(String q) async {
+    final r = await http.get(Uri.parse('$nubeUrl/api/youtube?q=${Uri.encodeQueryComponent(q)}'), headers: Sesion.cabeceras)
+        .timeout(const Duration(seconds: 20));
+    final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+    if (r.statusCode != 200) throw Exception(j['error'] ?? 'No encontré resultados en YouTube.');
+    return j;
+  }
+
+  // «Anota que…», «recuérdame…»
+  static final _anotar = RegExp(r'^(?:anota|apunta|guarda|recuerda|recuerdame|apuntame|anotame)\b(?:\s+(?:que|esto|en mi cerebro|lo siguiente)\b)?\s*');
+
+  /// Con el PC apagado: «anota que…» queda en espera (el agente lo escribe en tu cerebro al volver) y las
+  /// preguntas las responde Gemini con la copia del Segundo Cerebro en Neon. Devuelve (respuesta, origen).
+  static Future<(String, String)> preguntarCerebro(String texto, String normalizado) async {
+    if (_anotar.hasMatch(normalizado)) {
+      final nota = texto.trim().replaceFirst(
+          RegExp(r'^.*?\b(anota|apunta|guarda|recuerda|recuérdame|recuerdame|apúntame|apuntame|anótame|anotame)\b(\s+(que|esto|en mi cerebro|lo siguiente)\b)?[:,]?\s*', caseSensitive: false), '');
+      final r = await http.post(Uri.parse('$nubeUrl/api/cerebro/pendiente'), headers: Sesion.cabeceras, body: jsonEncode({'texto': nota.isEmpty ? texto : nota}));
+      if (r.statusCode != 200) throw Exception('No pude guardar la anotación.');
+      return ('Anotado: «${nota.isEmpty ? texto : nota}». Tu PC está apagado; quedará en tu cerebro (Visión/Capturas) en cuanto lo enciendas.', 'Cerebro · en espera');
+    }
+    final c = await http.get(Uri.parse('$nubeUrl/api/cerebro/contexto?q=${Uri.encodeQueryComponent(texto)}'), headers: Sesion.cabeceras)
+        .timeout(const Duration(seconds: 20));
+    final notas = c.statusCode == 200 ? (jsonDecode(utf8.decode(c.bodyBytes))['notas'] as List? ?? []) : [];
+    final ahora = DateFormat("EEEE d 'de' MMMM 'de' y, h:mm a", 'es').format(DateTime.now());
+    final sistema = 'Responde como VISIÓN, en español, breve: empieza con 1 o 2 frases que resuman (se leen en voz alta). '
+        'Las horas en formato de 12 horas. Fecha y hora actual: $ahora. '
+        'El PC de Daniel está apagado y respondes tú con una copia de su Segundo Cerebro (estas notas): analiza y aconseja '
+        'a partir de ellas, di de qué nota sale cada dato y, si algo no está, dilo; para lo demás puedes buscar en Google. '
+        'No puedes editar las notas (si te pide anotar algo, que diga «anota que…»).\n\n'
+        '${notas.map((n) => '=== ${n['ruta']} ===\n${n['contenido']}').join('\n\n')}';
+    final r = await http
+        .post(Uri.parse('$nubeUrl/api/gemini'),
+            headers: Sesion.cabeceras,
+            body: jsonEncode({
+              'model': 'gemini-3.8-flash',
+              'body': {
+                'systemInstruction': {'parts': [{'text': sistema}]},
+                'contents': [{'role': 'user', 'parts': [{'text': texto}]}],
+                'tools': [{'google_search': {}}],
+              }
+            }))
+        .timeout(const Duration(seconds: 40));
+    final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map;
+    if (r.statusCode != 200) throw Exception(j['error']?['message'] ?? j['error'] ?? 'Gemini no respondió.');
+    final partes = (j['candidates']?[0]?['content']?['parts'] as List?) ?? [];
+    final respuesta = partes.map((p) => p['text'] ?? '').join().trim();
+    return (respuesta.isEmpty ? '…' : respuesta, 'Gemini · copia del cerebro (${notas.length} nota${notas.length == 1 ? '' : 's'})');
+  }
+
   /// Se conecta a la central y se reconecta solo si se cae (Render gratis puede tardar en despertar)
   static void conectar(String tipo) {
     if (_activo || !Sesion.activa) return;
@@ -50,7 +102,7 @@ class Nube {
         await canal.ready;
         _canal = canal;
         espera = 2;
-        canal.sink.add(jsonEncode({'type': 'presentar', 'nombre': Platform.localHostname, 'tipo': tipo}));
+        canal.sink.add(jsonEncode({'type': 'presentar', 'nombre': Platform.isAndroid ? 'Celular' : Platform.localHostname, 'tipo': tipo}));
         await for (final raw in canal.stream) {
           final m = jsonDecode(raw as String) as Map<String, dynamic>;
           switch (m['type']) {

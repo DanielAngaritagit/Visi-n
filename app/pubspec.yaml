@@ -45,6 +45,7 @@ dependencies:
   crypto: ^3.0.8
   launch_at_startup: ^0.5.1
   intl: ^0.20.3
+  speech_to_text: ^7.5.0
 
 dev_dependencies:
   flutter_test:

@@ -1,5 +1,5 @@
-// VISIÓN para escritorio (Windows): ventana nativa, ícono en la bandeja, tecla Copilot para abrirla
-// y conexión con el motor de este PC y con tus otros dispositivos.
+// VISIÓN nativa. Windows: ventana, ícono en la bandeja, tecla Copilot para abrirla y el motor de este PC.
+// Android: la misma app en el celular, que llega a tu PC por la nube. Ambas conectadas con tus otros dispositivos.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -22,7 +22,12 @@ Future<void> main(List<String> args) async {
   await initializeDateFormatting('es');
   await Sesion.cargar();
   await Voz.iniciar();
+  if (Platform.isWindows) await _escritorio(oculto);
+  runApp(const VisionApp());
+}
 
+// Ventana, bandeja, atajos y arranque con Windows (en Android no aplican)
+Future<void> _escritorio(bool oculto) async {
   await windowManager.ensureInitialized();
   await windowManager.waitUntilReadyToShow(
     const WindowOptions(
@@ -53,7 +58,6 @@ Future<void> main(List<String> args) async {
   } catch (_) {}
 
   _crearBandeja();
-  runApp(const VisionApp());
 }
 
 // Ícono en la bandeja: clic = abrir Visión; clic derecho = menú (Abrir / Salir)
@@ -96,12 +100,12 @@ class _VisionAppState extends State<VisionApp> with WindowListener {
   @override
   void initState() {
     super.initState();
-    windowManager.addListener(this);
+    if (Platform.isWindows) windowManager.addListener(this);
   }
 
   @override
   void dispose() {
-    windowManager.removeListener(this);
+    if (Platform.isWindows) windowManager.removeListener(this);
     super.dispose();
   }
 

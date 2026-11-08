@@ -1,12 +1,15 @@
 // Comandos que Visión resuelve sin IA (la misma lógica que la versión web, adaptada al escritorio):
 // juegos y programas (también como administrador), ventiladores, multimedia, música, sitios y la hora.
 // Tolera errores de dictado («repruce», «red dead redención 2», «hola visión, …»).
+import 'dart:io';
 import 'dart:math';
 
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'celular.dart';
 import 'motor.dart';
+import 'nube.dart';
 
 String norm(String t) {
   const de = 'áàäâãéèëêíìïîóòöôõúùüûñÁÀÄÂÃÉÈËÊÍÌÏÎÓÒÖÔÕÚÙÜÛÑ';
@@ -50,10 +53,11 @@ bool _similar(String a, String b) =>
     (a.length >= 4 && b.length >= 4 && a.substring(0, 4) == b.substring(0, 4)) ||
     _lev(a, b) <= (max(a.length, b.length) >= 6 ? 2 : 1);
 
-/// Juego o programa del PC que mejor coincide con lo dicho (con nombres cortos y alias)
-Map<String, dynamic>? buscarJuego(List<Map<String, dynamic>> juegos, String q) {
-  q = q
-      .replaceFirst(RegExp(r'^(el |la )?juego (de |del )?'), '')
+/// Juego o programa del PC que mejor coincide con lo dicho (con nombres cortos y alias). Con `aliasesPc: false`
+/// sirve para las apps del celular (allí «minecraft» es la app Minecraft, no «Minecraft for Windows»).
+Map<String, dynamic>? buscarJuego(List<Map<String, dynamic>> juegos, String q, {bool aliasesPc = true}) {
+  q = q.replaceFirst(RegExp(r'^(el |la )?juego (de |del )?'), '');
+  if (aliasesPc) q = q
       .replaceFirst(RegExp(r'^.*\b(java|pris|prisma|prism)\b.*$'), 'prism launcher')
       .replaceFirst(RegExp(r'^.*\b(bedrock|minecraft (for |para )?windows)\b.*$'), 'minecraft for windows')
       .replaceFirst(RegExp(r'^minecraft$'), 'minecraft for windows')
@@ -135,7 +139,24 @@ class Comandos {
         // …y escribe YouTube como «jotu», «yutu», «you tube», «yutube»…
         .replaceAll(RegExp(r'\b(jo|yu|llu|you) ?tu(b|be|bi)?\b'), 'youtube');
     // …y «a ver» en vez de «abre»: «a ver YouTube». Decir solo un sitio («YouTube») también lo abre
-    if (_sitios.containsKey(s) || (RegExp(r'\ba ver ').hasMatch(crudo) && buscarJuego(juegos, s) != null)) s = 'abre $s';
+    if (_sitios.containsKey(s) ||
+        (RegExp(r'\ba ver ').hasMatch(crudo) &&
+            (buscarJuego(juegos, s) != null || (Platform.isAndroid && buscarJuego(Celular.apps, s, aliasesPc: false) != null)))) {
+      s = 'abre $s';
+    }
+    final enPc = RegExp(r'\s+en (el |mi )?(pc|computador|computadora|portatil|laptop)$');
+
+    // Celular: «abre X» abre la app del celular si la tiene (WhatsApp, Instagram, Among Us…); si no, sigue
+    // abajo y se busca en tu PC. «abre X en el PC» va directo al PC.
+    if (Platform.isAndroid) {
+      final a = RegExp(r'^(?:abre|abrir|abreme|inicia|iniciar|lanza|juega|jugar|vamos a jugar|quiero jugar|ve a|entra a|entra en)\s+(?:a |al |el |la |mi )?(.+)$').firstMatch(s);
+      if (a != null && !enPc.hasMatch(a[1]!)) {
+        if (Celular.apps.isEmpty) await Celular.cargarApps();
+        final app = buscarJuego(Celular.apps, a[1]!, aliasesPc: false);
+        if (app != null && await Celular.abrir(app['id'] as String)) return 'Abriendo ${app['name']}.';
+      }
+    }
+    final enTuPc = Platform.isAndroid ? ' en tu PC' : '';
 
     // Multimedia (lo que esté sonando en el PC)
     const media = {
@@ -149,7 +170,7 @@ class Comandos {
     for (final e in media.entries) {
       if (RegExp(e.key).hasMatch(s)) {
         await Motor.post('/media', {'key': e.value});
-        return '';
+        return Platform.isAndroid ? 'Listo, en tu PC.' : '';
       }
     }
 
@@ -173,7 +194,7 @@ class Comandos {
     if (m != null && !_sitios.containsKey(m[1]) && !RegExp(r'^(obsidian|vault|memoria|mi memoria|cerebro|mi cerebro|segundo cerebro|mi segundo cerebro)$').hasMatch(m[1]!)) {
       final adminRx = RegExp(r'\s+(como|en modo|con permisos de|modo) (de )?admin(istrador)?\b');
       final admin = adminRx.hasMatch(m[1]!);
-      final nombre = m[1]!.replaceFirst(adminRx, '').replaceFirst(RegExp(r'\s+en (el |mi )?(pc|computador|computadora|portatil|laptop)$'), '');
+      final nombre = m[1]!.replaceFirst(adminRx, '').replaceFirst(enPc, '');
       final streaming = _streaming(nombre);
       if (streaming != null) return streaming;
       var g = buscarJuego(juegos, nombre);
@@ -183,8 +204,8 @@ class Comandos {
       }
       if (g != null) {
         final r = await Motor.post('/launch', {'id': g['id'], if (admin) 'admin': true});
-        if (admin) return 'Abriendo ${r['name']} como administrador. Acepta el aviso de Windows.';
-        return g['tipo'] == 'programa' ? 'Abriendo ${r['name']}.' : 'Iniciando ${r['name']}. Que te diviertas.';
+        if (admin) return 'Abriendo ${r['name']}$enTuPc como administrador. Acepta el aviso de Windows.';
+        return g['tipo'] == 'programa' ? 'Abriendo ${r['name']}$enTuPc.' : 'Iniciando ${r['name']}$enTuPc. Que te diviertas.';
       }
     }
 
@@ -203,7 +224,9 @@ class Comandos {
     if (pedido != null && !RegExp(r'^(el )?modo ').hasMatch(pedido)) {
       final streaming = _streaming(pedido);
       if (streaming != null) return streaming;
-      var q = pedido;
+      // En el celular suena en el celular, salvo «… en el PC»
+      final alPc = !Platform.isAndroid || enPc.hasMatch(pedido);
+      var q = pedido.replaceFirst(enPc, '');
       var musica = !RegExp(r'\bvideos?\b').hasMatch(q) && !s.startsWith('quiero ver');
       if (RegExp(r'\s+en youtube music$').hasMatch(q)) {
         q = q.replaceFirst(RegExp(r'\s+en youtube music$'), '');
@@ -213,15 +236,20 @@ class Comandos {
         musica = false;
       }
       q = q.replaceFirst(RegExp(r'^(un |el |los |la |las )?(videos?|cancion(es)?|musica|tema) (de |del |sobre )?'), '').trim();
+      if (!alPc) {
+        final v = await Nube.youtube(q);
+        await _abrir(musica ? 'https://music.youtube.com/watch?v=${v['id']}' : 'https://www.youtube.com/watch?v=${v['id']}');
+        return 'Reproduciendo ${v['title']} en ${musica ? 'YouTube Music' : 'YouTube'}.';
+      }
       final v = await Motor.post('/play', {'q': q, 'music': musica});
-      return 'Reproduciendo ${v['title']} en ${musica ? 'YouTube Music' : 'YouTube'}.';
+      return 'Reproduciendo ${v['title']} en ${musica ? 'YouTube Music' : 'YouTube'}$enTuPc.';
     }
 
     // Sitios
     m = RegExp(r'^(?:abre|abrir|abreme|ve a|entra a|entra en|muestrame|lanza)\s+(?:el |la |mi )?(.+)$').firstMatch(s);
     if (m != null && RegExp(r'^(obsidian|vault|memoria|mi memoria|cerebro|mi cerebro|segundo cerebro|mi segundo cerebro)$').hasMatch(m[1]!)) {
-      final estado = await Motor.estado();
-      final ruta = estado?['vault']?['path'];
+      // En el celular se abre Obsidian sin ruta (la de la bóveda es la del PC)
+      final ruta = Platform.isAndroid ? null : (await Motor.estado())?['vault']?['path'];
       await _abrir(ruta != null ? 'obsidian://open?path=${_enc(ruta)}' : 'obsidian://');
       return 'Abriendo tu cerebro en Obsidian.';
     }

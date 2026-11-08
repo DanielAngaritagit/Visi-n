@@ -1,7 +1,15 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Firma de Visión: vive en %LOCALAPPDATA%\Vision\firma-android (fuera del repositorio)
+val firma = Properties().apply {
+    val archivo = file("${System.getenv("LOCALAPPDATA")}/Vision/firma-android/key.properties")
+    if (archivo.exists()) archivo.inputStream().use { load(it) }
 }
 
 android {
@@ -29,11 +37,21 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("vision") {
+            if (firma.containsKey("storeFile")) {
+                storeFile = file(firma.getProperty("storeFile"))
+                storePassword = firma.getProperty("storePassword")
+                keyAlias = firma.getProperty("keyAlias")
+                keyPassword = firma.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Sin la firma de Visión (otro PC) se usa la de depuración para poder probar
+            signingConfig = signingConfigs.getByName(if (firma.containsKey("storeFile")) "vision" else "debug")
         }
     }
 }
