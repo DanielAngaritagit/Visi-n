@@ -1,5 +1,5 @@
 // Comandos que Visión resuelve sin IA (la misma lógica que la versión web, adaptada al escritorio):
-// juegos y programas (también como administrador), ventiladores, multimedia, música, sitios y la hora.
+// juegos y programas (abrir, también como administrador, y cerrar), ventiladores, multimedia, música, sitios y la hora.
 // Tolera errores de dictado («repruce», «red dead redención 2», «hola visión, …»).
 import 'dart:io';
 import 'dart:math';
@@ -187,6 +187,32 @@ class Comandos {
     if (modoVent != null) {
       final r = await Motor.post('/fans', {'mode': modoVent});
       return r['on'] == true ? 'Ventiladores al máximo. Cooler Boost activado.' : 'Ventiladores en modo normal.';
+    }
+
+    // Cerrar juegos y programas del PC. Los ventiladores no se tocan: siguen como estaban para que se enfríe
+    final cierre = RegExp(r'^(?:cierra|cerrar|cierrame|termina|mata|sal de|salte de)\s+(?:el |la |a |al |mi )?(.+)$').firstMatch(s);
+    if (cierre != null && !RegExp(r'^(la )?sesion$').hasMatch(cierre[1]!)) {
+      final nombre = cierre[1]!.replaceFirst(enPc, '');
+      final g = buscarJuego(juegos, nombre);
+      if (g == null && !reintento && DateTime.now().difference(_juegosCargados).inSeconds > 30) {
+        await cargarJuegos();
+        return resolver(texto, reintento: true);
+      }
+      if (g != null) {
+        final r = await Motor.post('/close', {'id': g['id']});
+        final n = r['name'];
+        if (r['cerrados'] == 0 && r['quedan'] == 0) return '$n no está abierto$enTuPc.';
+        if ((r['quedan'] ?? 0) > 0) {
+          return (r['denegados'] ?? 0) > 0
+              ? 'No pude cerrar $n: está corriendo como administrador.'
+              : '$n sigue abierto: parece que te pregunta algo, como guardar cambios.';
+        }
+        final enfriar = r['tipo'] == 'juego' && r['fans'] == true ? ' Los ventiladores siguen al máximo para que se enfríe.' : '';
+        return 'Cerré $n$enTuPc.$enfriar';
+      }
+      if (Platform.isAndroid && buscarJuego(Celular.apps, nombre, aliasesPc: false) != null) {
+        return 'Android no deja que una app cierre otras: ciérrala desde las apps recientes.';
+      }
     }
 
     // Juegos y programas del PC (también «como administrador»)

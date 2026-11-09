@@ -48,8 +48,8 @@ const SYSTEM = `Responde como VISIÓN, en español. Empieza con 1 o 2 frases que
   `Las horas, siempre en formato de 12 horas (por ejemplo «7:45 p. m.»). ` +
   // Lo que llega suele venir dictado: errores de transcripción y comandos que Visión no reconoció
   `Los mensajes suelen venir dictados por voz y pueden traer errores de transcripción: interpreta la intención más ` +
-  `probable (p. ej. «Warsaw» = Warzone, «a ver YouTube» = abre YouTube). Visión abre apps, juegos, sitios y música por ` +
-  `su cuenta («abre X», «pon X»); si te llega una orden así es que no la reconoció: no busques en el cerebro, responde ` +
+  `probable (p. ej. «Warsaw» = Warzone, «a ver YouTube» = abre YouTube). Visión abre y cierra apps, juegos, sitios y música ` +
+  `por su cuenta («abre X», «cierra X», «pon X»); si te llega una orden así es que no la reconoció: no busques en el cerebro, responde ` +
   `en una frase qué entendiste y cómo pedirlo. Si el mensaje es corto o ambiguo, pregunta en una sola frase, sin listas.`;
 const BASE_ARGS = [
   '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', MODEL,
@@ -267,7 +267,10 @@ async function listGames() {
         if (!/^appmanifest_\d+\.acf$/.test(f)) continue;
         const acf = fs.readFileSync(path.join(dir, f), 'utf8');
         const name = acf.match(/"name"\s+"([^"]+)"/)?.[1], id = acf.match(/"appid"\s+"(\d+)"/)?.[1];
-        if (name && id && !/redistributable|sdk|proton|runtime/i.test(name)) found.set(name.replace(/[®™]/g, '').trim(), { url: 'steam://rungameid/' + id, tipo: 'juego' });
+        const carpeta = acf.match(/"installdir"\s+"([^"]+)"/)?.[1]; // para cerrarlo: sus procesos viven ahí
+        if (name && id && !/redistributable|sdk|proton|runtime/i.test(name)) {
+          found.set(name.replace(/[®™]/g, '').trim(), { url: 'steam://rungameid/' + id, tipo: 'juego', ...(carpeta && { dir: path.join(dir, 'common', carpeta) }) });
+        }
       }
     }
   } catch {}
@@ -356,6 +359,63 @@ function exePath(g) {
 const openAsAdmin = file => run('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command',
   `Start-Process -FilePath '${file.replace(/'/g, "''")}' -WorkingDirectory '${path.dirname(file).replace(/'/g, "''")}' -Verb RunAs`]);
 
+// Cerrar un juego o programa. Sus procesos se ubican por la carpeta donde vive (Steam: la de instalación;
+// .exe: su carpeta; Microsoft Store/Xbox: la del paquete) y, si no, por el nombre. Primero se le pide cerrar
+// como al tocar la X; a los juegos que no respondan se los fuerza. A los programas no: si quedan con una
+// ventana abierta suele ser «¿guardar cambios?», y forzarlos haría perder trabajo. Los ventiladores no se
+// tocan: siguen como estaban para que el portátil se enfríe.
+const CERRAR_PS = `
+$o = $env:VISION_CERRAR | ConvertFrom-Json
+$critico = 'explorer','node','claude','vision','dwm','csrss','winlogon','svchost','lsass','services','wininit','smss','System','Idle','sihost','ctfmon','fontdrvhost','StartMenuExperienceHost','ShellExperienceHost','SearchHost','RuntimeBroker'
+if ($o.paquete) { $o | Add-Member dir ((Get-AppxPackage -PackageFamilyName $o.paquete | Select-Object -First 1).InstallLocation) -Force }
+$todos = Get-Process | Where-Object { $_.Id -ne $PID -and $critico -notcontains $_.ProcessName }
+$m = @()
+if ($o.exe) {
+  # Programas de Windows (cmd, PowerShell): solo las ventanas que abriste tú (hijas del escritorio o de la
+  # Terminal); los que usan otros programas por dentro (compiladores, scripts, Visión) no se tocan
+  $tuyos = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -ieq $o.exe } | Where-Object {
+    $padre = Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue
+    $padre -and @('explorer', 'WindowsTerminal', 'OpenConsole') -contains $padre.ProcessName } | ForEach-Object ProcessId
+  $m = @($todos | Where-Object { $tuyos -contains $_.Id })
+}
+elseif ($o.dir) { $d = $o.dir.TrimEnd('\\') + '\\'; $m = @($todos | Where-Object { $_.Path -and $_.Path.StartsWith($d, 'OrdinalIgnoreCase') }) }
+if (-not $m.Count -and $o.nombre) {
+  $n = $o.nombre
+  $nombres = $todos | Where-Object { $_.MainWindowTitle -like "*$n*" -or $_.Product -like "*$n*" -or $_.Description -like "*$n*" } | ForEach-Object ProcessName | Sort-Object -Unique
+  $m = @($todos | Where-Object { $nombres -contains $_.ProcessName })
+}
+if (-not $m.Count) { '{"cerrados":0,"quedan":0,"denegados":0}'; exit }
+$m | ForEach-Object { try { [void]$_.CloseMainWindow() } catch {} }
+for ($i = 0; $i -lt 25 -and ($m | Where-Object { -not $_.HasExited }); $i++) { Start-Sleep -Milliseconds 200 }
+$denegados = 0
+foreach ($p in $m | Where-Object { -not $_.HasExited }) {
+  $p.Refresh()
+  if ($o.forzar -or $p.MainWindowHandle -eq 0) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { $denegados++ } }
+}
+Start-Sleep -Milliseconds 300
+$quedan = @($m | Where-Object { -not $_.HasExited }).Count
+@{ cerrados = $m.Count - $quedan; quedan = $quedan; denegados = $denegados } | ConvertTo-Json -Compress
+`;
+function closeApp(g) {
+  const exe = g.app && !g.app.includes('!') ? exePath(g) : null;
+  const objetivo = {
+    nombre: g.name.replace(/[^\p{L}\p{N} .+-]/gu, '').trim(),
+    forzar: g.tipo === 'juego',
+    // Programas de Windows (cmd, PowerShell…): solo ese .exe, nunca toda la carpeta del sistema
+    ...(exe && (exe.toLowerCase().startsWith(SYS.toLowerCase()) ? { exe } : { dir: path.dirname(exe) })),
+    ...(g.dir && { dir: g.dir }),
+    ...(g.app?.includes('!') && { paquete: g.app.split('!')[0] }) // Microsoft Store / Xbox
+  };
+  return new Promise((resolve, reject) => {
+    const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', CERRAR_PS],
+      { windowsHide: true, env: { ...process.env, VISION_CERRAR: JSON.stringify(objetivo) } });
+    let out = '';
+    child.stdout.on('data', d => out += d);
+    child.on('error', reject);
+    child.on('close', () => { try { resolve(JSON.parse(out.trim().split('\n').pop())); } catch { reject(new Error('No pude revisar los procesos.')); } });
+  });
+}
+
 // Búsqueda en YouTube sin clave de API: toma el primer video de la página de resultados
 async function youtubeFirst(q) {
   const r = await fetch('https://www.youtube.com/results?hl=es&search_query=' + encodeURIComponent(q), {
@@ -416,6 +476,13 @@ http.createServer(async (req, res) => {
       }
       g.url ? openUrl(g.url) : openApp(g.app);
       return res.writeHead(200).end(JSON.stringify({ name: g.name, fans: await fansForGame(g) }));
+    }
+    if (req.method === 'POST' && req.url === '/close') {
+      const { id } = await readBody(req);
+      const g = (await listGames()).find(g => g.id === String(id));
+      if (!g) return res.writeHead(404).end(JSON.stringify({ error: 'Juego no encontrado.' }));
+      const r = await closeApp(g);
+      return res.writeHead(200).end(JSON.stringify({ name: g.name, tipo: g.tipo, ...r, fans: !!fanState?.on }));
     }
     if (req.method === 'POST' && req.url === '/play') {
       const { q, music } = await readBody(req);
