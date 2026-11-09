@@ -336,7 +336,7 @@ const fansForGame = g => {
 };
 // Al cerrar un juego siguen al máximo un rato para que el portátil se enfríe y luego vuelven a normal.
 // Se cancela si abres otro juego o cambias los ventiladores tú.
-const COOLDOWN_MIN = 5;
+const COOLDOWN_MIN = 2;
 let cooldown = null;
 function cancelCooldown() { clearTimeout(cooldown); cooldown = null; }
 function startCooldown() {
