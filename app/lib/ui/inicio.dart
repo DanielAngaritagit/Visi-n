@@ -264,7 +264,7 @@ class _InicioState extends State<Inicio> {
       _revisarMotor();
       return;
     }
-    _sistema('Abrí tu navegador para iniciar sesión con Google…${_celular ? ' Al terminar, vuelve a Visión.' : ''}');
+    _sistema(_celular ? 'Elige tu cuenta de Google…' : 'Abrí tu navegador para iniciar sesión con Google…');
     try {
       await Sesion.iniciar();
       if (!_celular) await _activar();

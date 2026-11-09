@@ -1,11 +1,12 @@
-// Inicio de sesión con Google en el escritorio (flujo oficial para apps instaladas: navegador + dirección
-// local temporal + PKCE) y sesión de Visión guardada en el almacén seguro de Windows.
+// Inicio de sesión con Google. Escritorio: flujo oficial para apps instaladas (navegador + dirección local
+// temporal + PKCE). Android: selector de cuentas nativo. La sesión de Visión queda en el almacén seguro.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
@@ -35,6 +36,7 @@ class Sesion {
   }
 
   static Future<void> iniciar() async {
+    if (Platform.isAndroid) return _iniciarAndroid();
     if (googleDesktopClientId.isEmpty) {
       throw Exception('Esta copia de Visión se compiló sin el cliente de Google. Usa scripts\\compilar-escritorio.ps1.');
     }
@@ -83,8 +85,26 @@ class Sesion {
     });
     final idToken = (jsonDecode(r.body) as Map)['id_token'];
     if (r.statusCode != 200 || idToken == null) throw Exception('Google rechazó el inicio de sesión.');
+    await _entrar(idToken as String);
+  }
 
-    // 3. …y Visión en la nube lo verifica y entrega la sesión de la app
+  // Android: el selector de cuentas de Google del propio celular (sin navegador). El ID token sale para el
+  // cliente web (serverClientId), que la nube ya acepta; Google valida la app con el cliente Android de
+  // Google Cloud (paquete + huella SHA-1 de la firma de Visión).
+  static bool _googleListo = false;
+  static Future<void> _iniciarAndroid() async {
+    if (!_googleListo) {
+      await GoogleSignIn.instance.initialize(serverClientId: googleWebClientId);
+      _googleListo = true;
+    }
+    final cuenta = await GoogleSignIn.instance.authenticate();
+    final idToken = cuenta.authentication.idToken;
+    if (idToken == null) throw Exception('Google no entregó la identificación de tu cuenta.');
+    await _entrar(idToken);
+  }
+
+  // 3. …y Visión en la nube verifica el ID token y entrega la sesión de la app
+  static Future<void> _entrar(String idToken) async {
     final s = await http.post(Uri.parse('$nubeUrl/api/sesion'),
         headers: {'Content-Type': 'application/json'}, body: jsonEncode({'credential': idToken, 'app': true}));
     final j = jsonDecode(s.body) as Map;
@@ -93,7 +113,7 @@ class Sesion {
     email = j['email'];
     // El nombre viene en el mismo ID token (recién entregado por Google por HTTPS; solo se usa para saludar)
     try {
-      final datos = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize((idToken as String).split('.')[1])))) as Map;
+      final datos = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(idToken.split('.')[1])))) as Map;
       nombre = datos['given_name'] as String?;
     } catch (_) {}
     await _almacen.write(key: 'token', value: token);
@@ -105,6 +125,7 @@ class Sesion {
     if (token != null) {
       await http.delete(Uri.parse('$nubeUrl/api/sesion'), headers: cabeceras).catchError((_) => http.Response('', 500));
     }
+    if (Platform.isAndroid && _googleListo) await GoogleSignIn.instance.signOut().catchError((_) {});
     token = null;
     email = null;
     nombre = null;
