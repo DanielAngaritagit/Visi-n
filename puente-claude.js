@@ -329,9 +329,23 @@ async function fans(mode) {
   return result;
 }
 // Al abrir un juego los ventiladores se encienden solos; si fallan, el juego ya se abrió igual
-const fansForGame = g => g.tipo === 'juego'
-  ? fans('on').then(r => r.on, e => { console.error('Ventiladores al abrir un juego:', e.message); return false; })
-  : undefined;
+const fansForGame = g => {
+  if (g.tipo !== 'juego') return undefined;
+  cancelCooldown();
+  return fans('on').then(r => r.on, e => { console.error('Ventiladores al abrir un juego:', e.message); return false; });
+};
+// Al cerrar un juego siguen al máximo un rato para que el portátil se enfríe y luego vuelven a normal.
+// Se cancela si abres otro juego o cambias los ventiladores tú.
+const COOLDOWN_MIN = 5;
+let cooldown = null;
+function cancelCooldown() { clearTimeout(cooldown); cooldown = null; }
+function startCooldown() {
+  cancelCooldown();
+  cooldown = setTimeout(() => {
+    cooldown = null;
+    fans('off').then(() => console.log('Ventiladores en modo normal tras enfriar.'), e => console.error('Ventiladores tras enfriar:', e.message));
+  }, COOLDOWN_MIN * 60000);
+}
 
 // Abrir como administrador: Windows siempre pide confirmación con su aviso (UAC) en el PC, así que nadie
 // puede elevar un programa a distancia sin que alguien acepte frente a la pantalla. Hace falta la ruta del
@@ -362,8 +376,8 @@ const openAsAdmin = file => run('powershell', ['-NoProfile', '-WindowStyle', 'Hi
 // Cerrar un juego o programa. Sus procesos se ubican por la carpeta donde vive (Steam: la de instalación;
 // .exe: su carpeta; Microsoft Store/Xbox: la del paquete) y, si no, por el nombre. Primero se le pide cerrar
 // como al tocar la X; a los juegos que no respondan se los fuerza. A los programas no: si quedan con una
-// ventana abierta suele ser «¿guardar cambios?», y forzarlos haría perder trabajo. Los ventiladores no se
-// tocan: siguen como estaban para que el portátil se enfríe.
+// ventana abierta suele ser «¿guardar cambios?», y forzarlos haría perder trabajo. Tras cerrar un juego los
+// ventiladores siguen al máximo COOLDOWN_MIN minutos para que el portátil se enfríe (startCooldown).
 const CERRAR_PS = `
 $o = $env:VISION_CERRAR | ConvertFrom-Json
 $critico = 'explorer','node','claude','vision','dwm','csrss','winlogon','svchost','lsass','services','wininit','smss','System','Idle','sihost','ctfmon','fontdrvhost','StartMenuExperienceHost','ShellExperienceHost','SearchHost','RuntimeBroker'
@@ -482,7 +496,9 @@ http.createServer(async (req, res) => {
       const g = (await listGames()).find(g => g.id === String(id));
       if (!g) return res.writeHead(404).end(JSON.stringify({ error: 'Juego no encontrado.' }));
       const r = await closeApp(g);
-      return res.writeHead(200).end(JSON.stringify({ name: g.name, tipo: g.tipo, ...r, fans: !!fanState?.on }));
+      const enfriar = g.tipo === 'juego' && r.cerrados > 0 && !!fanState?.on;
+      if (enfriar) startCooldown();
+      return res.writeHead(200).end(JSON.stringify({ name: g.name, tipo: g.tipo, ...r, fans: !!fanState?.on, ...(enfriar && { enfriar: COOLDOWN_MIN }) }));
     }
     if (req.method === 'POST' && req.url === '/play') {
       const { q, music } = await readBody(req);
@@ -495,6 +511,7 @@ http.createServer(async (req, res) => {
       return res.writeHead(200).end('"ok"');
     }
     if (req.method === 'POST' && req.url === '/fans') {
+      cancelCooldown(); // lo que pidas tú manda sobre el apagado automático
       const r = await fans(String((await readBody(req)).mode || 'toggle'));
       return res.writeHead(200).end(JSON.stringify({ on: r.on }));
     }

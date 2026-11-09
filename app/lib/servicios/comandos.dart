@@ -189,7 +189,7 @@ class Comandos {
       return r['on'] == true ? 'Ventiladores al máximo. Cooler Boost activado.' : 'Ventiladores en modo normal.';
     }
 
-    // Cerrar juegos y programas del PC. Los ventiladores no se tocan: siguen como estaban para que se enfríe
+    // Cerrar juegos y programas del PC. Tras un juego los ventiladores siguen al máximo unos minutos (enfriar)
     final cierre = RegExp(r'^(?:cierra|cerrar|cierrame|termina|mata|sal de|salte de)\s+(?:el |la |a |al |mi )?(.+)$').firstMatch(s);
     if (cierre != null && !RegExp(r'^(la )?sesion$').hasMatch(cierre[1]!)) {
       final nombre = cierre[1]!.replaceFirst(enPc, '');
@@ -207,7 +207,9 @@ class Comandos {
               ? 'No pude cerrar $n: está corriendo como administrador.'
               : '$n sigue abierto: parece que te pregunta algo, como guardar cambios.';
         }
-        final enfriar = r['tipo'] == 'juego' && r['fans'] == true ? ' Los ventiladores siguen al máximo para que se enfríe.' : '';
+        final enfriar = r['enfriar'] != null
+            ? ' Los ventiladores siguen al máximo ${r['enfriar']} minutos para que se enfríe y luego vuelven a normal.'
+            : '';
         return 'Cerré $n$enTuPc.$enfriar';
       }
       if (Platform.isAndroid && buscarJuego(Celular.apps, nombre, aliasesPc: false) != null) {
