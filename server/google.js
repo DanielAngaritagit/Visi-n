@@ -142,12 +142,14 @@ async function buscarPlaylist(email, nombre) {
 }
 // Canción por su nombre: búsqueda oficial de la API (categoría Música; 100 de las 10 000 unidades diarias).
 // Leer la página pública de YouTube desde Render suele fallar (YouTube bloquea servidores): queda de respaldo.
+// YouTube Music reproduce la versión de audio de cada canción, publicada en el canal automático «Artista - Topic»,
+// no el videoclip: esa es la que hay que buscar para que el «me gusta» y las playlists se vean en YouTube Music.
 async function buscarCancion(email, nombre) {
   // Primero en la categoría Música; si no sale nada, en todo YouTube
   for (const categoria of ['&videoCategoryId=10', '']) {
     try {
-      const j = await google(email, `${YT}/search?part=snippet&type=video${categoria}&maxResults=1&q=${encodeURIComponent(nombre)}`);
-      const v = j.items?.[0];
+      const j = await google(email, `${YT}/search?part=snippet&type=video${categoria}&maxResults=10&q=${encodeURIComponent(nombre)}`);
+      const v = (j.items || []).find(i => / - Topic$/i.test(i.snippet.channelTitle)) || j.items?.[0];
       if (v) return { id: v.id.videoId, title: v.snippet.title.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"') };
     } catch (e) {
       if (/permiso/.test(e.message)) throw e;
@@ -165,9 +167,12 @@ async function buscarCancion(email, nombre) {
   return v; // {id, title}
 }
 
-// videoId/titulo: la canción ya encontrada por el PC (busca desde tu internet de casa, sin bloqueos ni cuota)
+// videoId/titulo: lo que encontró el PC, solo de respaldo (suele ser el videoclip, no la versión de YouTube Music)
 async function musica(email, { accion, cancion, playlist, nombre, videoId, titulo }) {
-  const encontrar = () => videoId ? { id: videoId, title: titulo || cancion } : buscarCancion(email, cancion);
+  const encontrar = () => buscarCancion(email, cancion).catch(e => {
+    if (videoId && !/permiso/.test(e.message)) return { id: videoId, title: titulo || cancion };
+    throw e;
+  });
   switch (accion) {
     case 'megusta': {
       const v = await encontrar();
