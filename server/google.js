@@ -140,9 +140,17 @@ async function buscarPlaylist(email, nombre) {
   const lista = await misPlaylists(email), n = clave_(nombre);
   return lista.find(p => clave_(p.titulo) === n) || lista.find(p => clave_(p.titulo).includes(n) || n.includes(clave_(p.titulo))) || null;
 }
-// Canción por su nombre (búsqueda pública de YouTube, sin gastar la cuota diaria de la API)
-async function buscarCancion(nombre) {
-  const v = await servicios.youtubeFirst(nombre);
+// Canción por su nombre: búsqueda oficial de la API (categoría Música; 100 de las 10 000 unidades diarias).
+// Leer la página pública de YouTube desde Render suele fallar (YouTube bloquea servidores): queda de respaldo.
+async function buscarCancion(email, nombre) {
+  try {
+    const j = await google(email, `${YT}/search?part=snippet&type=video&videoCategoryId=10&maxResults=1&q=${encodeURIComponent(nombre)}`);
+    const v = j.items?.[0];
+    if (v) return { id: v.id.videoId, title: v.snippet.title.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"') };
+  } catch (e) {
+    if (/permiso/.test(e.message)) throw e;
+  }
+  const v = await servicios.youtubeFirst(nombre).catch(() => null);
   if (!v) throw new Error(`No encontré «${nombre}» en YouTube.`);
   return v; // {id, title}
 }
@@ -150,14 +158,14 @@ async function buscarCancion(nombre) {
 async function musica(email, { accion, cancion, playlist, nombre }) {
   switch (accion) {
     case 'megusta': {
-      const v = await buscarCancion(cancion);
+      const v = await buscarCancion(email, cancion);
       await google(email, `${YT}/videos/rate?id=${v.id}&rating=like`, undefined, 'POST');
       return { dice: `Le di «me gusta» a ${v.title}.` };
     }
     case 'agregar': {
       const p = await buscarPlaylist(email, playlist);
       if (!p) return { dice: `No tienes una playlist llamada «${playlist}». Di «crea una playlist llamada ${playlist}» y la creo.` };
-      const v = await buscarCancion(cancion);
+      const v = await buscarCancion(email, cancion);
       await google(email, `${YT}/playlistItems?part=snippet`, { snippet: { playlistId: p.id, resourceId: { kind: 'youtube#video', videoId: v.id } } });
       return { dice: `Agregué ${v.title} a tu playlist ${p.titulo}.` };
     }

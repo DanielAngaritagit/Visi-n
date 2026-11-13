@@ -1274,7 +1274,8 @@ function localCommand(t, retry = false) {
     // Parecido solo con «reproduce» («repruce»…): con «canta» o «toca» atrapaba «cuéntame un chiste»
     if (rest.length && (PLAY_VERBS.includes(w) || (w.length >= 5 && PLAY_VERBS.some(v => v.startsWith('reprodu') && similar(w, v))))) m = [s, rest.join(' ')];
   }
-  if (!m && /\s+en youtube( music)?$/.test(s) && !/^(busca|buscar|encuentra|abre|abrir)\b/.test(s)) m = [s, s];
+  // («abre … en YouTube Music» también es música, no un sitio)
+  if (!m && /\s+en youtube( music)?$/.test(s) && !/^(busca|buscar|encuentra)\b/.test(s)) m = [s, s.replace(/^(abre|abreme|abrir|pon|ponme|reproduce)\s+/, '')];
   if (m && !/^(el )?modo /.test(m[1])) {
     const st = streaming(m[1]);
     if (st) return st;
@@ -1282,7 +1283,16 @@ function localCommand(t, retry = false) {
     if (/\s+en youtube music$/.test(q)) { q = q.replace(/\s+en youtube music$/, ''); music = true; }
     else if (/\s+en youtube$/.test(q)) { q = q.replace(/\s+en youtube$/, ''); music = false; }
     q = q.replace(/^(un |el |los |la |las )?(videos?|cancion(es)?|musica|tema) (de |del |sobre )?/, '').trim() || q;
-    // En la nube suena en el dispositivo que estás usando: el servidor busca el video y aquí se abre
+    // Álbumes y discos: la búsqueda de YouTube Music, donde aparece el álbum completo del artista
+    if (music && /\b(album|albumes|disco|ep|discografia)\b/.test(q)) {
+      const busqueda = q.replace(/\b(el |la |los |un )?(nuevo |ultimo |reciente )?(album|albumes|disco|ep|discografia)( nuevo| reciente| completo)?( de| del)?\b/g, ' ').replace(/\s+/g, ' ').trim() || q;
+      const url = 'https://music.youtube.com/search?q=' + encodeURIComponent(busqueda);
+      (bridgeUp && !MOBILE) ? post('/musica-abrir', { url }).catch(() => openUrl(url, 'YouTube Music')) : openUrl(url, 'YouTube Music');
+      return `Busqué «${busqueda}» en YouTube Music: ahí tienes sus álbumes, el más reciente primero.`;
+    }
+    // En el PC lo busca y lo pone tu propio PC (YouTube bloquea a menudo las búsquedas desde la nube)
+    if (bridgeUp && !MOBILE) return post('/play', { q, music }).then(v => `Reproduciendo ${v.title} en ${music ? 'YouTube Music' : 'YouTube'}.`);
+    // En la nube (celular) suena en el dispositivo que estás usando: el servidor busca el video y aquí se abre
     if (CLOUD) return fetch('/api/youtube?q=' + encodeURIComponent(q)).then(async r => {
       const v = await r.json();
       if (!r.ok) throw new Error(v.error);

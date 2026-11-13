@@ -1047,7 +1047,9 @@ http.createServer(async (req, res) => {
     if (req.method === 'POST' && req.url === '/play') {
       const { q, music } = await readBody(req);
       const v = await youtubeFirst(String(q || ''));
-      openUrl((music ? 'https://music.youtube.com/watch?v=' : 'https://www.youtube.com/watch?v=') + v.id);
+      const url = (music ? 'https://music.youtube.com/watch?v=' : 'https://www.youtube.com/watch?v=') + v.id;
+      // La música suena en Brave (sin anuncios); los videos, en el navegador predeterminado
+      music && BRAVE ? spawn(BRAVE, [url], { detached: true, stdio: 'ignore' }).unref() : openUrl(url);
       return res.writeHead(200).end(JSON.stringify(v));
     }
     if (req.method === 'POST' && req.url === '/media') {
