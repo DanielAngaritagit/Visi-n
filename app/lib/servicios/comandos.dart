@@ -166,6 +166,12 @@ class Comandos {
       return '${r['dice'] ?? 'Listo.'}';
     }
 
+    // YouTube Music con tu cuenta y tus contactos de Google
+    final mus = _ordenMusica(s);
+    if (mus != null) return _musica(mus);
+    final con = _ordenContacto(s);
+    if (con != null) return _contacto(con.$1, con.$2);
+
     // Control del PC: apagar, reiniciar, suspender, bloquear, brillo, captura, papelera y temporales
     final orden = _ordenSistema(s);
     if (orden != null) return _sistema(orden);
@@ -351,6 +357,65 @@ class Comandos {
       return 'Reiniciando el motor. Vuelvo en unos segundos.';
     }
     return null;
+  }
+
+  // YouTube Music con tu cuenta (igual que la web). «esta canción» = la que suena en tu PC
+  static final _esta = RegExp(r'^(esta|esto|esta cancion|la cancion|la que suena|lo que suena|la que esta sonando|esta rola|este tema)$');
+  static Map<String, dynamic>? _ordenMusica(String s) {
+    String cancion(String c) => _esta.hasMatch(c) ? 'esta' : c;
+    if (RegExp(r'^(me gusta esta cancion|dale like|dale me gusta|me encanta esta cancion)$').hasMatch(s)) return {'accion': 'megusta', 'cancion': 'esta'};
+    var m = RegExp(r'^(?:dale |ponle |pon )?(?:me gusta|like)(?: a)? (.+)$').firstMatch(s);
+    if (m != null) return {'accion': 'megusta', 'cancion': cancion(m[1]!)};
+    m = RegExp(r'^(?:agrega|agregala|anade|anadela|mete|metela|guarda|guardala|pon)(?: la cancion)? (.+?) (?:a|en) (?:mi |la )?(?:playlist|lista)(?: de)? (.+)$').firstMatch(s);
+    if (m != null) return {'accion': 'agregar', 'cancion': cancion(m[1]!), 'playlist': m[2]};
+    m = RegExp(r'^(?:crea|crear|haz|hazme)(?: una| la)? (?:playlist|lista)(?: nueva)?(?: llamada| que se llame| de nombre)? (.+)$').firstMatch(s);
+    if (m != null) return {'accion': 'crear', 'nombre': m[1]![0].toUpperCase() + m[1]!.substring(1)};
+    if (RegExp(r'^(?:pon|reproduce|ponme)(?: mis)? (?:me gusta|canciones que me gustan|favoritas|canciones favoritas)$').hasMatch(s)) return {'accion': 'megustas'};
+    m = RegExp(r'^(?:pon|reproduce|abre|ponme)(?: mi| la)? (?:playlist|lista) (.+)$').firstMatch(s);
+    if (m != null) return {'accion': 'abrir', 'playlist': m[1]};
+    if (RegExp(r'^(?:que|cuales) (?:playlists|listas) tengo$').hasMatch(s)) return {'accion': 'listar'};
+    return null;
+  }
+
+  static Future<String> _musica(Map<String, dynamic> d) async {
+    if (d['cancion'] == 'esta') {
+      final s = await Motor.sonando();
+      if (s == null) return 'No hay nada sonando en tu PC. Dime el nombre de la canción.';
+      d['cancion'] = '${s['titulo']} ${s['artista'] ?? ''}'.trim();
+    }
+    final r = await Nube.musica(d);
+    if (r['url'] is String) await _abrir(r['url'] as String); // en el celular: la app de YouTube Music
+    return '${r['dice']}';
+  }
+
+  // Contactos (solo lectura): número, llamar (abre el marcador con el número listo) o WhatsApp
+  static (String, String)? _ordenContacto(String s) {
+    var m = RegExp(r'^(?:cual es |dame |dime |pasame )?(?:el )?(?:numero|telefono|celular|correo|email)(?: de telefono)? de (.+)$').firstMatch(s);
+    if (m != null) return (m[1]!, 'info');
+    m = RegExp(r'^(?:llama|llamale|llamar|marca|marcale)(?: a)? (.+)$').firstMatch(s);
+    if (m != null) return (m[1]!, 'llamar');
+    m = RegExp(r'^(?:escribele|escribe|mandale un mensaje|manda un mensaje|enviale un mensaje)(?: a)? (.+?) (?:por|en|al) whatsapp$').firstMatch(s) ??
+        RegExp(r'^(?:abre )?(?:el )?(?:chat|whatsapp) de (.+)$').firstMatch(s);
+    if (m != null) return (m[1]!, 'whatsapp');
+    return null;
+  }
+
+  static Future<String> _contacto(String nombre, String que) async {
+    final r = await Nube.contacto(nombre);
+    final c = r['contacto'] as Map?;
+    if (c == null) return '${r['dice']}';
+    final tel = c['telefono'] as String?;
+    if (tel == null && que != 'info') return '${c['nombre']} no tiene número de teléfono en tus contactos.';
+    if (que == 'llamar') {
+      if (!Platform.isAndroid) return 'El número de ${c['nombre']} es $tel. Para llamarle, pídemelo desde el celular.';
+      await launchUrl(Uri.parse('tel:$tel'));
+      return 'Llamando a ${c['nombre']}.';
+    }
+    if (que == 'whatsapp') {
+      await _abrir('https://wa.me/${tel!.replaceAll(RegExp(r'\D'), '')}');
+      return 'Abriendo el chat de ${c['nombre']} en WhatsApp.';
+    }
+    return [if (tel != null) 'El número de ${c['nombre']} es $tel.', if (c['correo'] != null) 'Su correo es ${c['correo']}.'].join(' ');
   }
 
   // Órdenes del sistema → {accion, …} para el motor (POST /sistema). Lo que borra o hace perder trabajo lo

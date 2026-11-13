@@ -1053,6 +1053,66 @@ function ordenSistema(s) {
   return null;
 }
 let confirmacion = null; // {datos, at}: lo que espera tu «sí»
+
+// Recupera de lo que dijiste el fragmento con sus tildes y mayúsculas («playlist estudio» → «Estudio»)
+function deOriginal(frag, t) {
+  const orig = t.split(/\s+/).map(w => w.replace(/^[¿¡«"(]+|[?!.,;:»")]+$/g, '')).filter(Boolean), buscadas = frag.split(' ');
+  for (let i = 0; i + buscadas.length <= orig.length; i++) if (buscadas.every((w, j) => norm(orig[i + j]) === w)) return orig.slice(i, i + buscadas.length).join(' ');
+  return frag;
+}
+// YouTube / YouTube Music con tu cuenta → {accion, cancion?, playlist?, nombre?}. «esta» = la que suena en el PC
+const ESTA = /^(esta|esto|esta cancion|la cancion|la que suena|lo que suena|la que esta sonando|esta rola|este tema)$/;
+function ordenMusica(s, t) {
+  let m;
+  const cancion = c => ESTA.test(c) ? 'esta' : c;
+  if (/^(me gusta esta cancion|dale like|dale me gusta|me encanta esta cancion)$/.test(s)) return { accion: 'megusta', cancion: 'esta' };
+  if ((m = s.match(/^(?:dale |ponle |pon )?(?:me gusta|like)(?: a)? (.+)$/))) return { accion: 'megusta', cancion: cancion(m[1]) };
+  if ((m = s.match(/^(?:agrega|agregala|anade|anadela|mete|metela|guarda|guardala|pon)(?: la cancion)? (.+?) (?:a|en) (?:mi |la )?(?:playlist|lista)(?: de)? (.+)$/)))
+    return { accion: 'agregar', cancion: cancion(m[1]), playlist: m[2] };
+  if ((m = s.match(/^(?:crea|crear|haz|hazme)(?: una| la)? (?:playlist|lista)(?: nueva)?(?: llamada| que se llame| de nombre)? (.+)$/))) return { accion: 'crear', nombre: deOriginal(m[1], t) };
+  if (/^(?:pon|reproduce|ponme)(?: mis)? (?:me gusta|canciones que me gustan|favoritas|canciones favoritas)$/.test(s)) return { accion: 'megustas' };
+  if ((m = s.match(/^(?:pon|reproduce|abre|ponme)(?: mi| la)? (?:playlist|lista) (.+)$/))) return { accion: 'abrir', playlist: m[1] };
+  if (/^(?:que|cuales) (?:playlists|listas) tengo$/.test(s)) return { accion: 'listar' };
+  return null;
+}
+async function musicaYT(d) {
+  if (d.cancion === 'esta') {
+    if (!bridgeUp) return 'Para usar «esta canción» necesito el motor de tu PC. Dime el nombre de la canción.';
+    const s = await fetch(BRIDGE + '/sonando').then(r => r.json()).catch(() => null);
+    if (!s) return 'No hay nada sonando en tu PC. Dime el nombre de la canción.';
+    d.cancion = `${s.titulo} ${s.artista}`.trim();
+  }
+  const r = CLOUD
+    ? await fetch('/api/musica', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) }).then(x => x.json())
+    : bridgeUp ? await post('/musica', d) : { dice: needBridge };
+  // Las playlists suenan en Brave en el PC (sin anuncios); en el celular, en la app de YouTube Music
+  if (r.url) (bridgeUp && !MOBILE) ? post('/musica-abrir', { url: r.url }).catch(() => openUrl(r.url, 'YouTube Music')) : openUrl(r.url, 'YouTube Music');
+  return r.dice;
+}
+// Contactos (solo lectura) → {nombre, que: 'info'|'llamar'|'whatsapp'}
+function ordenContacto(s) {
+  let m;
+  if ((m = s.match(/^(?:cual es |dame |dime |pasame )?(?:el )?(?:numero|telefono|celular|correo|email)(?: de telefono)? de (.+)$/))) return { nombre: m[1], que: 'info' };
+  if ((m = s.match(/^(?:llama|llamale|llamar|marca|marcale)(?: a)? (.+)$/))) return { nombre: m[1], que: 'llamar' };
+  if ((m = s.match(/^(?:escribele|escribe|mandale un mensaje|manda un mensaje|enviale un mensaje)(?: a)? (.+?) (?:por|en|al) whatsapp$/)) || (m = s.match(/^(?:abre )?(?:el )?(?:chat|whatsapp) de (.+)$/)))
+    return { nombre: m[1], que: 'whatsapp' };
+  return null;
+}
+async function contactoGoogle({ nombre, que }) {
+  const r = CLOUD
+    ? await fetch('/api/contacto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nombre }) }).then(x => x.json())
+    : bridgeUp ? await post('/contacto', { nombre }) : { dice: needBridge };
+  const c = r.contacto;
+  if (!c) return r.dice;
+  if (!c.telefono && que !== 'info') return `${c.nombre} no tiene número de teléfono en tus contactos.`;
+  if (que === 'llamar') {
+    if (!MOBILE) return `El número de ${c.nombre} es ${c.telefono}. Para llamarle, pídemelo desde el celular.`;
+    location.href = 'tel:' + c.telefono;
+    return `Llamando a ${c.nombre}.`;
+  }
+  if (que === 'whatsapp') { openUrl('https://wa.me/' + c.telefono.replace(/\D/g, ''), 'WhatsApp'); return `Abriendo el chat de ${c.nombre} en WhatsApp.`; }
+  return [c.telefono && `El número de ${c.nombre} es ${c.telefono}.`, c.correo && `Su correo es ${c.correo}.`].filter(Boolean).join(' ') || `${c.nombre} no tiene número ni correo guardados.`;
+}
 // «Recuérdame…», «agrega a mis tareas…», «pon una alarma…», «temporizador de…»
 // (cualquier forma de pedirlo: «haz un recordatorio…», «avísame en 10 minutos…», «no me dejes olvidar…»; las
 // preguntas como «¿qué recordatorios tengo?» van a Claude, que lee tu calendario)
@@ -1097,6 +1157,12 @@ function localCommand(t, retry = false) {
       : bridgeUp ? post('/recordatorio', { texto: t }) : Promise.resolve({ dice: needBridge });
     return pedir.then(r => r.dice);
   }
+
+  // YouTube Music con tu cuenta y tus contactos de Google
+  const mus = ordenMusica(s, t);
+  if (mus) return musicaYT(mus);
+  const con = ordenContacto(s);
+  if (con) return contactoGoogle(con);
 
   // Control del PC: apagar, reiniciar, suspender, bloquear, brillo, captura, papelera y temporales
   const orden = ordenSistema(s);

@@ -860,6 +860,32 @@ const recordatorioEnLaNube = texto => alaNube('/api/agente/recordatorio', { text
 // Notificación push al celular (aunque la app esté cerrada); si falla no pasa nada: el aviso ya está en el PC
 const avisoAlCelular = (titulo, texto) => alaNube('/api/agente/aviso', { titulo, texto }).catch(() => {});
 
+// Lo que suena ahora en el PC (título y artista), desde los controles multimedia de Windows: los mismos que
+// salen al subir el volumen. Sirve aunque la pestaña de YouTube Music no esté al frente. Prefiere el navegador.
+const SONANDO_PS = `
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
+function Esperar($op, [type]$t) { $task = $asTask.MakeGenericMethod($t).Invoke($null, @($op)); $task.Wait(-1) | Out-Null; $task.Result }
+$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+$mgr = Esperar ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+$lista = foreach ($s in $mgr.GetSessions()) {
+  $p = Esperar ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+  @{ app = $s.SourceAppUserModelId; titulo = $p.Title; artista = $p.Artist; sonando = ($s.GetPlaybackInfo().PlaybackStatus -eq 'Playing') }
+}
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+ConvertTo-Json @($lista) -Compress`;
+async function sonandoAhora() {
+  const salida = await new Promise(resolve => {
+    const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(SONANDO_PS, 'utf16le').toString('base64')], { windowsHide: true });
+    let out = ''; child.stdout.on('data', d => out += d); child.on('close', () => resolve(out)); child.on('error', () => resolve(''));
+  });
+  let lista = [];
+  try { lista = [].concat(JSON.parse(salida.trim() || '[]')).filter(x => x && x.titulo); } catch {}
+  const navegador = x => /brave|chrome|msedge|firefox/i.test(x.app);
+  const s = lista.find(x => x.sonando && navegador(x)) || lista.find(x => x.sonando) || lista.find(navegador) || lista[0];
+  return s ? { titulo: s.titulo, artista: s.artista || '' } : null;
+}
+
 // Rutinas (rutinas.json): una frase hace varias cosas. Acciones: {ventiladores: on|off}, {abrir: enlace,
 // steam://… o vscode://…, en: "chrome"|"brave" opcional}, {app: AppID del menú Inicio}, {carpeta: ruta},
 // {vscode: carpeta}, {esperar: segundos}. Se leen en cada uso: editar el archivo basta.
@@ -979,6 +1005,19 @@ http.createServer(async (req, res) => {
       const latido = setInterval(() => res.write(': latido\n\n'), 25000);
       req.on('close', () => { clearInterval(latido); eventosWeb.delete(res); });
       return;
+    }
+    if (req.method === 'GET' && req.url === '/sonando') return res.writeHead(200).end(JSON.stringify(await sonandoAhora()));
+    // Playlists de YouTube Music en Brave (sin anuncios); solo direcciones de YouTube Music
+    if (req.method === 'POST' && req.url === '/musica-abrir') {
+      const { url } = await readBody(req);
+      if (!/^https:\/\/music\.youtube\.com\//.test(String(url))) return res.writeHead(400).end(JSON.stringify({ error: 'Solo enlaces de YouTube Music.' }));
+      BRAVE ? spawn(BRAVE, [url], { detached: true, stdio: 'ignore' }).unref() : openUrl(url);
+      return res.writeHead(200).end('"ok"');
+    }
+    // Música de YouTube y contactos desde la Visión local: los resuelve la nube (allí está tu permiso de Google)
+    if (req.method === 'POST' && (req.url === '/musica' || req.url === '/contacto')) {
+      const datos = await readBody(req);
+      return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente' + req.url, datos).catch(e => ({ dice: e.message }))));
     }
     if (req.method === 'POST' && req.url === '/recordatorio') {
       return res.writeHead(200).end(JSON.stringify(await recordatorioEnLaNube(String((await readBody(req)).texto || '')).catch(e => ({ dice: e.message }))));

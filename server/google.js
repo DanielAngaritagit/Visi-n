@@ -9,7 +9,8 @@ const db = require('./db');
 const servicios = require('./servicios');
 
 const ZONA = 'America/Bogota';
-const SCOPES = 'openid email https://www.googleapis.com/auth/tasks https://www.googleapis.com/auth/calendar.events';
+const SCOPES = 'openid email https://www.googleapis.com/auth/tasks https://www.googleapis.com/auth/calendar.events ' +
+  'https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/contacts.readonly';
 const estados = new Map(); // state → {email, expira}: la vuelta de Google debe ser de quien la pidió
 const accesos = new Map(); // email → {token, expira}: el permiso corto (1 h) se reutiliza
 
@@ -90,14 +91,19 @@ async function acceso(email) {
   return t.access_token;
 }
 
-async function google(email, url, cuerpo) {
+// Petición a una API de Google con tu permiso. Sin cuerpo y GET para leer; con cuerpo (o POST) para crear.
+async function google(email, url, cuerpo, metodo = cuerpo === undefined ? 'GET' : 'POST') {
   const r = await fetch(url, {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + await acceso(email), 'Content-Type': 'application/json' },
-    body: JSON.stringify(cuerpo),
+    method: metodo,
+    headers: { Authorization: 'Bearer ' + await acceso(email), ...(cuerpo !== undefined && { 'Content-Type': 'application/json' }) },
+    body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
     signal: AbortSignal.timeout(15000)
   });
-  const j = await r.json();
+  if (r.status === 204) return {}; // p. ej. «me gusta»: Google responde sin contenido
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 403 && /insufficient|scope/i.test(j.error?.message || '')) {
+    throw new Error('Me falta tu permiso para eso: di «conecta Google» y acepta todos los permisos.');
+  }
   if (!r.ok) throw new Error(j.error?.message || 'Google rechazó la petición.');
   return j;
 }
@@ -118,6 +124,76 @@ function crearTarea(email, { titulo, notas, fecha }) {
   return google(email, 'https://tasks.googleapis.com/tasks/v1/lists/@default/tasks', {
     title: titulo, notes: notas || undefined, due: fecha ? `${fecha}T00:00:00.000Z` : undefined
   });
+}
+
+/* ---------- YouTube / YouTube Music (mismas playlists y «me gusta») ----------
+   Solo agrega, da «me gusta» y crea playlists (privadas). Quitar o borrar no está aquí: necesitaría tu confirmación. */
+const YT = 'https://www.googleapis.com/youtube/v3';
+const clave_ = s => normal(String(s)).replace(/[^a-z0-9ñ ]/g, '').trim();
+
+async function misPlaylists(email) {
+  const j = await google(email, `${YT}/playlists?part=snippet&mine=true&maxResults=50`);
+  return (j.items || []).map(p => ({ id: p.id, titulo: p.snippet.title }));
+}
+// La playlist que más se parece a lo que dijiste («gym» → «Gym 💪»)
+async function buscarPlaylist(email, nombre) {
+  const lista = await misPlaylists(email), n = clave_(nombre);
+  return lista.find(p => clave_(p.titulo) === n) || lista.find(p => clave_(p.titulo).includes(n) || n.includes(clave_(p.titulo))) || null;
+}
+// Canción por su nombre (búsqueda pública de YouTube, sin gastar la cuota diaria de la API)
+async function buscarCancion(nombre) {
+  const v = await servicios.youtubeFirst(nombre);
+  if (!v) throw new Error(`No encontré «${nombre}» en YouTube.`);
+  return v; // {id, title}
+}
+
+async function musica(email, { accion, cancion, playlist, nombre }) {
+  switch (accion) {
+    case 'megusta': {
+      const v = await buscarCancion(cancion);
+      await google(email, `${YT}/videos/rate?id=${v.id}&rating=like`, undefined, 'POST');
+      return { dice: `Le di «me gusta» a ${v.title}.` };
+    }
+    case 'agregar': {
+      const p = await buscarPlaylist(email, playlist);
+      if (!p) return { dice: `No tienes una playlist llamada «${playlist}». Di «crea una playlist llamada ${playlist}» y la creo.` };
+      const v = await buscarCancion(cancion);
+      await google(email, `${YT}/playlistItems?part=snippet`, { snippet: { playlistId: p.id, resourceId: { kind: 'youtube#video', videoId: v.id } } });
+      return { dice: `Agregué ${v.title} a tu playlist ${p.titulo}.` };
+    }
+    case 'crear': {
+      const p = await google(email, `${YT}/playlists?part=snippet,status`, { snippet: { title: String(nombre).slice(0, 150) }, status: { privacyStatus: 'private' } });
+      return { dice: `Creé tu playlist «${p.snippet.title}» (privada).` };
+    }
+    case 'abrir': { // «pon mi playlist Gym»
+      const p = await buscarPlaylist(email, playlist);
+      if (!p) return { dice: `No encontré una playlist llamada «${playlist}».` };
+      return { dice: `Poniendo tu playlist ${p.titulo}.`, url: `https://music.youtube.com/playlist?list=${p.id}` };
+    }
+    case 'megustas': // tus canciones con «me gusta» de YouTube Music
+      return { dice: 'Poniendo tus canciones favoritas.', url: 'https://music.youtube.com/playlist?list=LM' };
+    case 'listar': {
+      const l = await misPlaylists(email);
+      return { dice: l.length ? `Tienes ${l.length} playlist${l.length === 1 ? '' : 's'}: ${l.map(p => p.titulo).join(', ')}.` : 'Todavía no tienes playlists.' };
+    }
+  }
+  return { dice: 'No entendí qué hacer con la música.' };
+}
+
+/* ---------- Contactos (solo lectura) ---------- */
+let contactosListos = false;
+async function contacto(email, nombre) {
+  const url = q => `https://people.googleapis.com/v1/people:searchContacts?query=${encodeURIComponent(q)}&readMask=names,phoneNumbers,emailAddresses&pageSize=5`;
+  // Google pide una búsqueda vacía antes de la primera, para preparar el índice de tus contactos
+  if (!contactosListos) { await google(email, url('')).catch(() => {}); contactosListos = true; }
+  const j = await google(email, url(nombre));
+  const p = j.results?.[0]?.person;
+  if (!p) return null;
+  return {
+    nombre: p.names?.[0]?.displayName || nombre,
+    telefono: p.phoneNumbers?.[0]?.canonicalForm || p.phoneNumbers?.[0]?.value || null,
+    correo: p.emailAddresses?.[0]?.value || null
+  };
 }
 
 /* ---------- Entender la frase ---------- */
@@ -302,4 +378,4 @@ async function manejar(email, texto, { enviarAlCelular, esCelular }) {
   return { dice: 'No entendí qué recordarte ni cuándo. Prueba «recuérdame mañana a las 8 la clase» o «pon una alarma a las 6».' };
 }
 
-module.exports = { disponible, urlConexion, callback, conectado, desconectar, manejar };
+module.exports = { disponible, urlConexion, callback, conectado, desconectar, manejar, musica, contacto };

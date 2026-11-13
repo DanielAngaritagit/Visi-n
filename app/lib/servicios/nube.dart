@@ -47,6 +47,15 @@ class Nube {
     return j;
   }
 
+  /// YouTube Music con tu cuenta ({accion, cancion?, playlist?, nombre?}) y tus contactos ({nombre}): {dice, url?, contacto?}
+  static Future<Map<String, dynamic>> musica(Map<String, dynamic> datos) => _post('/api/musica', datos);
+  static Future<Map<String, dynamic>> contacto(String nombre) => _post('/api/contacto', {'nombre': nombre});
+  static Future<Map<String, dynamic>> _post(String ruta, Map<String, dynamic> datos) async {
+    if (!Sesion.activa) return {'dice': 'Inicia sesión con Google (menú ⋮) para usar esto.'};
+    final r = await http.post(Uri.parse('$nubeUrl$ruta'), headers: Sesion.cabeceras, body: jsonEncode(datos)).timeout(const Duration(seconds: 60));
+    return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+  }
+
   /// Token de Firebase de este celular, para que la nube le mande notificaciones push
   static Future<void> registrarPush(String token) async {
     if (!Sesion.activa) return;

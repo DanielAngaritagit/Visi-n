@@ -93,6 +93,26 @@ async function recordatorio(email, texto, esCelular) {
   }
 }
 
+// YouTube: «dale me gusta a…», «agrega … a mi playlist …», «pon mi playlist …», «crea una playlist…»
+async function musica(email, { accion, cancion, playlist, nombre }) {
+  const texto = v => (typeof v === 'string' ? v.trim().slice(0, 200) : '');
+  try {
+    return await google.musica(email, { accion: texto(accion), cancion: texto(cancion), playlist: texto(playlist), nombre: texto(nombre) });
+  } catch (e) {
+    return { dice: e.message };
+  }
+}
+// Contactos: «¿cuál es el número de Diana?», «llama a Diana», «escríbele a Diana por WhatsApp»
+async function contacto(email, { nombre }) {
+  if (typeof nombre !== 'string' || !nombre.trim()) return { dice: '¿De quién?' };
+  try {
+    const c = await google.contacto(email, nombre.trim().slice(0, 100));
+    return c ? { contacto: c } : { dice: `No encontré a «${nombre}» en tus contactos.` };
+  } catch (e) {
+    return { dice: e.message };
+  }
+}
+
 async function api(req, res, pathname) {
   if (req.method !== 'GET' && !sameOrigin(req)) return json(res, 403, { error: 'Origen no permitido.' });
 
@@ -118,6 +138,12 @@ async function api(req, res, pathname) {
     if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
     const { texto } = await readJson(req, 8 * 1024);
     return json(res, 200, await recordatorio(env.ALLOWED_EMAIL, texto, false));
+  }
+  // Música de YouTube y contactos pedidos desde la Visión local (mismo token del agente)
+  if ((pathname === '/api/agente/musica' || pathname === '/api/agente/contacto') && req.method === 'POST') {
+    if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
+    const datos = await readJson(req, 8 * 1024);
+    return json(res, 200, pathname.endsWith('musica') ? await musica(env.ALLOWED_EMAIL, datos) : await contacto(env.ALLOWED_EMAIL, datos));
   }
   // Avisos del PC al celular («🌡️ El PC se calentó…»), con el mismo token del agente
   if (pathname === '/api/agente/aviso' && req.method === 'POST') {
@@ -162,6 +188,8 @@ async function api(req, res, pathname) {
     await db.savePushToken(email, token);
     return json(res, 200, { ok: true, push: push.disponible() });
   }
+  if (pathname === '/api/musica' && req.method === 'POST') return json(res, 200, await musica(email, await readJson(req, 8 * 1024)));
+  if (pathname === '/api/contacto' && req.method === 'POST') return json(res, 200, await contacto(email, await readJson(req, 8 * 1024)));
   if (pathname === '/api/recordatorio' && req.method === 'POST') {
     const { texto } = await readJson(req, 8 * 1024);
     return json(res, 200, await recordatorio(email, texto, req.headers['x-vision-dispositivo'] === 'android'));
