@@ -5,7 +5,8 @@
 //   detener     → corta la grabación o el dictado en curso
 //   despertador → true/false: escucha sin parar SOLO «Hola Visión» / «Oye Visión» (reconocedor de Windows, sin internet)
 //   reproducir  → reproduce un WAV (la voz de Piper) y responde al terminar · parar → corta lo que suena
-// Eventos «vision/voz/eventos»: {tipo: "parcial", texto}, {tipo: "despertar"}, {tipo: "hablando"}.
+// Eventos «vision/voz/eventos»: {tipo: "parcial", texto}, {tipo: "despertar"}, {tipo: "callar"} («cállate»,
+// «silencio»… mientras habla), {tipo: "hablando"}.
 #ifndef RUNNER_VOZ_WINDOWS_H_
 #define RUNNER_VOZ_WINDOWS_H_
 

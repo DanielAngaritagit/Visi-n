@@ -1,6 +1,7 @@
 // Pantalla principal de Visión (escritorio y celular): estado del motor (tu PC) y de la nube, el orbe, la
 // conversación (respuestas de Claude en vivo) y la barra para escribir. Recibe órdenes de tus otros dispositivos.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -62,6 +63,11 @@ class _InicioState extends State<Inicio> {
       Celular.cargarApps();
     } else {
       launchAtStartup.isEnabled().then((v) => setState(() => _alArrancar = v));
+      try {
+        if (_ajustes.existsSync() && (jsonDecode(_ajustes.readAsStringSync()) as Map)['despertador'] == true) {
+          _cambiarDespertador(true, avisar: false);
+        }
+      } catch (_) {}
     }
     final hola = 'Hola${Sesion.nombre != null ? ', ${Sesion.nombre}' : ''}.';
     _sistema(switch ((Sesion.activa, _celular)) {
@@ -118,6 +124,8 @@ class _InicioState extends State<Inicio> {
         if (_escuchando) setState(() => _entrada.text = 'Te escucho…');
       case 'despertar' || 'atajo': // «Hola Visión» o la tecla Copilot
         _activar();
+      case 'callar': // «cállate», «silencio», «basta»… mientras habla
+        if (Voz.hablando) Voz.callar();
       case 'despertador_detenido':
         // Windows cortó la escucha (p. ej. otro programa tomó el micrófono): se reactiva
         if (_despertador && !_escuchando) Future.delayed(const Duration(seconds: 2), () => Oido.despertador(true));
@@ -162,10 +170,20 @@ class _InicioState extends State<Inicio> {
   bool _soloSaludo(String t) =>
       stripWake(norm(t).replaceAll(RegExp(r'[¿?¡!.,:;]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim()).isEmpty;
 
-  Future<void> _cambiarDespertador(bool v) async {
+  // «Escuchar «Hola Visión»» se recuerda entre aperturas (%LOCALAPPDATA%\Vision\ajustes.json)
+  static final _ajustes = File('${Platform.environment['LOCALAPPDATA']}\\Vision\\ajustes.json');
+
+  Future<void> _cambiarDespertador(bool v, {bool avisar = true}) async {
     setState(() => _despertador = v);
     await Oido.despertador(v);
-    _sistema(v ? 'Te escucho: di «Hola Visión» cuando me necesites (funciona sin internet).' : 'Dejé de escuchar «Hola Visión».');
+    try {
+      _ajustes.writeAsStringSync(jsonEncode({'despertador': v}));
+    } catch (_) {}
+    if (avisar) {
+      _sistema(v
+          ? 'Te escucho: di «Hola Visión» cuando me necesites, o «cállate» para interrumpirme (sin internet).'
+          : 'Dejé de escuchar «Hola Visión».');
+    }
   }
 
   void _sistema(String t) => _agregar(Mensaje(t, sistema: true));
@@ -331,7 +349,11 @@ class _InicioState extends State<Inicio> {
           ),
           // Orbe y estado
           // Más bajo en pantallas cortas (celular acostado, teclado abierto), para dejar sitio a la conversación
-          SizedBox(height: (MediaQuery.sizeOf(context).height * 0.26).clamp(110.0, 210.0), child: Orbe(estado: _estado)),
+          // Tocar el orbe mientras habla la interrumpe
+          GestureDetector(
+            onTap: () { if (Voz.hablando) Voz.callar(); },
+            child: SizedBox(height: (MediaQuery.sizeOf(context).height * 0.26).clamp(110.0, 210.0), child: Orbe(estado: _estado)),
+          ),
           Text(_estado.etiqueta.toUpperCase(), style: const TextStyle(color: Tema.acento, letterSpacing: 3, fontSize: 12)),
           const SizedBox(height: 8),
           // Conversación

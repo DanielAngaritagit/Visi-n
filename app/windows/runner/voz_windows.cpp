@@ -194,6 +194,10 @@ fire_and_forget CambiarDespertador(std::shared_ptr<VozWindows::Estado> e, bool a
       e->despertador = SpeechRecognizer(Windows::Globalization::Language(L"es-MX"));
       auto frases = single_threaded_vector<hstring>({L"hola visión", L"oye visión", L"hola vision", L"oye vision"});
       e->despertador.Constraints().Append(SpeechRecognitionListConstraint(frases, L"despertar"));
+      // Para interrumpirla mientras habla. Sin «para» suelto: Visión lo dice a menudo («para que…»)
+      auto callar = single_threaded_vector<hstring>({L"cállate", L"cállate visión", L"silencio", L"basta", L"basta visión",
+                                                      L"detente", L"visión detente", L"visión para", L"para visión", L"ya visión"});
+      e->despertador.Constraints().Append(SpeechRecognitionListConstraint(callar, L"callar"));
       auto compilacion = co_await e->despertador.CompileConstraintsAsync();
       if (compilacion.Status() != SpeechRecognitionResultStatus::Success) {
         e->despertador = nullptr;
@@ -204,7 +208,9 @@ fire_and_forget CambiarDespertador(std::shared_ptr<VozWindows::Estado> e, bool a
           [evento](auto&&, SpeechContinuousRecognitionResultGeneratedEventArgs const& a) {
             auto confianza = a.Result().Confidence();
             if (confianza == SpeechRecognitionConfidence::High || confianza == SpeechRecognitionConfidence::Medium) {
-              evento(EncodableMap{{EncodableValue("tipo"), EncodableValue("despertar")}});
+              // «despertar» o «callar», según qué lista de frases reconoció
+              auto tipo = a.Result().Constraint() ? to_string(a.Result().Constraint().Tag()) : std::string("despertar");
+              evento(EncodableMap{{EncodableValue("tipo"), EncodableValue(tipo)}});
             }
           });
       // Si Windows corta la sesión (p. ej. otro programa usa el micrófono), se avisa para reactivarla
