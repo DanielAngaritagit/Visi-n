@@ -1,0 +1,4 @@
+﻿Portadas propias para la biblioteca de juegos de Visión.
+Guarda aquí una imagen vertical (ideal 600x900) con el nombre exacto del juego, por ejemplo:
+  Dragon Ball Z Budokai Tenkaichi 3.jpg
+Sirven .jpg, .png y .webp. Tienen prioridad sobre las de Steam.

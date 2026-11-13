@@ -288,7 +288,7 @@ async function listGames() {
         const name = acf.match(/"name"\s+"([^"]+)"/)?.[1], id = acf.match(/"appid"\s+"(\d+)"/)?.[1];
         const carpeta = acf.match(/"installdir"\s+"([^"]+)"/)?.[1]; // para cerrarlo: sus procesos viven ahí
         if (name && id && !/redistributable|sdk|proton|runtime/i.test(name)) {
-          found.set(name.replace(/[®™]/g, '').trim(), { url: 'steam://rungameid/' + id, tipo: 'juego', ...(carpeta && { dir: path.join(dir, 'common', carpeta) }) });
+          found.set(name.replace(/[®™]/g, '').trim(), { url: 'steam://rungameid/' + id, tipo: 'juego', appid: id, ...(carpeta && { dir: path.join(dir, 'common', carpeta) }) });
         }
       }
     }
@@ -457,6 +457,55 @@ function closeApp(g) {
   });
 }
 
+// Portadas de la biblioteca (como en Steam). Orden: una imagen tuya en portadas\<nombre del juego>.jpg|png|webp;
+// la de Steam si es un juego de Steam; si no, la del juego con ese nombre en la tienda de Steam (Pragmata…).
+// Lo encontrado en la tienda se guarda en portadas-cache.json para no volver a buscarlo.
+const PORTADAS_DIR = path.join(__dirname, 'portadas');
+const PORTADAS_CACHE = path.join(__dirname, 'portadas-cache.json');
+let portadasTienda = null;
+const steamCover = appid => `https://cdn.cloudflare.steamstatic.com/steam/apps/${appid}/library_600x900.jpg`;
+function portadaPropia(name) {
+  const base = name.replace(/[<>:"/\\|?*]/g, '');
+  return ['.jpg', '.jpeg', '.png', '.webp'].map(ext => path.join(PORTADAS_DIR, base + ext)).find(f => fs.existsSync(f)) || null;
+}
+// {id, banner} del juego con ese nombre en la tienda de Steam. Los juegos nuevos guardan la portada vertical
+// en una ruta con código que no se puede adivinar: de ellos se usa la imagen horizontal (header_image).
+async function enTienda(name) {
+  portadasTienda ??= (() => { try { return JSON.parse(fs.readFileSync(PORTADAS_CACHE, 'utf8')); } catch { return {}; } })();
+  if (name in portadasTienda) return portadasTienda[name];
+  let info = null;
+  try {
+    const r = await fetch('https://store.steampowered.com/api/storesearch/?l=spanish&cc=CO&term=' + encodeURIComponent(name), { signal: AbortSignal.timeout(5000) });
+    const clave = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const item = ((await r.json()).items || []).find(i => clave(i.name) === clave(name));
+    if (item) {
+      const d = await (await fetch(`https://store.steampowered.com/api/appdetails?filters=basic&appids=${item.id}`, { signal: AbortSignal.timeout(5000) })).json();
+      info = { id: String(item.id), banner: d[item.id]?.data?.header_image || null };
+    }
+  } catch { return null; } // sin internet: se reintenta la próxima vez
+  portadasTienda[name] = info;
+  fs.writeFileSync(PORTADAS_CACHE, JSON.stringify(portadasTienda, null, 1));
+  return info;
+}
+// {cover (vertical), banner (horizontal, de respaldo)}: la biblioteca prueba la vertical y si no existe usa la otra
+async function coverOf(g) {
+  if (portadaPropia(g.name)) return { cover: `/portada/${g.id}` };
+  if (g.tipo !== 'juego') return {};
+  const t = g.appid ? { id: g.appid } : await enTienda(g.name);
+  if (!t) return {};
+  return { cover: steamCover(t.id), banner: t.banner || `https://cdn.cloudflare.steamstatic.com/steam/apps/${t.id}/header.jpg` };
+}
+
+// YouTube Music en Brave (bloquea los anuncios sin Premium) al abrir un juego. Si ya hay una ventana de
+// Brave con YouTube Music, no abre otra. Sin Brave, en el navegador predeterminado.
+const BRAVE = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
+  .filter(Boolean).map(d => path.join(d, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')).find(f => fs.existsSync(f));
+async function musicaParaJugar() {
+  const abierta = await powershell("(Get-Process brave -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*YouTube Music*' }).Count");
+  if (Number(abierta.trim()) > 0) return;
+  BRAVE ? spawn(BRAVE, ['https://music.youtube.com'], { detached: true, stdio: 'ignore' }).unref() : openUrl('https://music.youtube.com');
+}
+
 // Rutinas (rutinas.json): una frase hace varias cosas. Acciones: {ventiladores: on|off}, {abrir: enlace o
 // steam://…}, {app: AppID del menú Inicio}, {carpeta: ruta}. Se leen en cada uso: editar el archivo basta.
 const RUTINAS_FILE = path.join(__dirname, 'rutinas.json');
@@ -505,6 +554,17 @@ function readBody(req) {
 }
 
 http.createServer(async (req, res) => {
+  // Portadas propias de la biblioteca: <img> no manda Origin; solo sirve imágenes de la carpeta portadas
+  const portada = req.method === 'GET' && req.url.match(/^\/portada\/(\d+)$/);
+  if (portada) {
+    const g = games.find(x => x.id === portada[1]);
+    const f = g && portadaPropia(g.name);
+    if (!f) { res.writeHead(404).end(); return; }
+    const tipo = { '.png': 'image/png', '.webp': 'image/webp' }[path.extname(f).toLowerCase()] || 'image/jpeg';
+    res.writeHead(200, { 'Content-Type': tipo, 'Cache-Control': 'max-age=300' });
+    fs.createReadStream(f).pipe(res);
+    return;
+  }
   const origin = req.headers.origin || '';
   if (!ALLOWED.test(origin)) { res.writeHead(403).end(); return; }
   res.setHeader('Access-Control-Allow-Origin', origin);
@@ -522,7 +582,9 @@ http.createServer(async (req, res) => {
       return res.writeHead(200).end('"ok"');
     }
     if (req.method === 'GET' && req.url === '/games') {
-      return res.writeHead(200).end(JSON.stringify((await listGames()).map(({ id, name, tipo }) => ({ id, name, tipo }))));
+      const lista = await listGames();
+      const covers = await Promise.all(lista.map(g => coverOf(g).catch(() => ({}))));
+      return res.writeHead(200).end(JSON.stringify(lista.map(({ id, name, tipo }, i) => ({ id, name, tipo, ...covers[i] }))));
     }
     if (req.method === 'POST' && req.url === '/launch') {
       const { id, admin } = await readBody(req);
@@ -532,9 +594,11 @@ http.createServer(async (req, res) => {
         const exe = exePath(g);
         if (!exe) return res.writeHead(400).end(JSON.stringify({ error: `No sé abrir ${g.name} como administrador.` }));
         openAsAdmin(exe);
+        if (g.tipo === 'juego') musicaParaJugar().catch(() => {});
         return res.writeHead(200).end(JSON.stringify({ name: g.name, admin: true, fans: await fansForGame(g) }));
       }
       g.url ? openUrl(g.url) : openApp(g.app);
+      if (g.tipo === 'juego') musicaParaJugar().catch(() => {});
       return res.writeHead(200).end(JSON.stringify({ name: g.name, fans: await fansForGame(g) }));
     }
     if (req.method === 'GET' && req.url === '/rutinas') {

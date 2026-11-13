@@ -1,13 +1,1 @@
-{
-  "juego": {
-    "frases": ["modo juego", "modo gamer", "modo jugar", "hora de jugar", "vamos a jugar", "a jugar"],
-    "dice": "Modo juego activado: ventiladores al máximo, Steam, Xbox, tu carpeta de juegos y YouTube Music.",
-    "acciones": [
-      { "ventiladores": "on" },
-      { "abrir": "steam://open/main" },
-      { "app": "Microsoft.GamingApp_8wekyb3d8bbwe!Microsoft.Xbox.App" },
-      { "carpeta": "C:\\Games" },
-      { "abrir": "https://music.youtube.com" }
-    ]
-  }
-}
+{}

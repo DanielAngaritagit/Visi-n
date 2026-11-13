@@ -9,3 +9,6 @@ node_modules/
 juegos-extra.json
 ventiladores.json
 *.log
+portadas-cache.json
+portadas/*
+!portadas/LEEME.txt
