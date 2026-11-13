@@ -661,11 +661,18 @@ public static class Mando {
   [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint f);
   [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO i);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   static bool PantallaCompleta() {
     IntPtr h = GetForegroundWindow();
     if (h == IntPtr.Zero) return false;
     var c = new StringBuilder(64); GetClassName(h, c, 64);
     if (c.ToString() == "Progman" || c.ToString() == "WorkerW") return false; // el escritorio
+    // La Barra de juegos de Windows (se abre con el botón Xbox) y Steam ocupan toda la pantalla, pero no son juegos
+    uint pid; GetWindowThreadProcessId(h, out pid);
+    try {
+      string p = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+      if (p.StartsWith("gamebar") || p.StartsWith("xboxgamebar") || p.StartsWith("xboxpcapp") || p == "steamwebhelper" || p == "steam") return false;
+    } catch { }
     RECT r; GetWindowRect(h, out r);
     var mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(mi); GetMonitorInfo(MonitorFromWindow(h, 2), ref mi);
     return r.L <= mi.rcMonitor.L && r.T <= mi.rcMonitor.T && r.R >= mi.rcMonitor.R && r.B >= mi.rcMonitor.B;
