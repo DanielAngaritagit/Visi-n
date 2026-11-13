@@ -1552,6 +1552,7 @@ function cargarArte(art) {
   if (!art.dataset.cover && art.dataset.banner) ancha();
 }
 function renderBiblioteca() {
+  const enfocada = document.activeElement?.closest?.('#biblioBody .game')?.dataset.game; // se conserva al redibujar
   const q = norm($('#biblioBuscar').value.trim());
   const todos = games.filter(g => g.tipo !== 'programa');
   const visibles = todos.filter(g => !q || norm(g.name).includes(q));
@@ -1570,6 +1571,7 @@ function renderBiblioteca() {
     (launchers.length ? `<h3>LAUNCHERS</h3><div class="shelf launchers">${launchers.map(tarjeta).join('')}</div>` : '') ||
     `<p class="vacio">${todos.length ? `Ningún juego coincide con «${esc($('#biblioBuscar').value)}».` : 'No encontré juegos. Inicia el motor de tu PC.'}</p>`;
   $('#biblioBody').querySelectorAll('.art').forEach(cargarArte);
+  if (enfocada) $(`#biblioBody [data-game="${CSS.escape(enfocada)}"]`)?.focus({ preventScroll: true });
   $('#biblioBody').querySelectorAll('[data-game]').forEach(b => b.onclick = () => {
     const g = games.find(x => x.id === b.dataset.game);
     $('#biblio').close();
@@ -1585,6 +1587,8 @@ function openBiblioteca(conMando = false) {
   if (conMando || navigator.getGamepads?.().some(Boolean)) $('#biblioBody .game')?.focus();
   else if (!MOBILE) $('#biblioBuscar').focus();
   if (!mandoActivo) requestAnimationFrame(leerMando);
+  // Lista y portadas al día (juegos nuevos en C:\Games, portadas que agregaste): se redibuja al llegar
+  if (bridgeUp || !CLOUD) loadGames();
 }
 $('#biblioBuscar').addEventListener('input', renderBiblioteca);
 $('#biblioCerrar').addEventListener('click', () => $('#biblio').close());

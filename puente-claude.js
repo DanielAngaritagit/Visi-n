@@ -572,7 +572,9 @@ async function enTienda(name) {
 }
 // {cover (vertical), banner (horizontal, de respaldo)}: la biblioteca prueba la vertical y si no existe usa la otra
 async function coverOf(g) {
-  if (portadaPropia(g.name)) return { cover: `/portada/${g.id}` };
+  // Por nombre de archivo (no por posición en la lista, que cambia) y con la fecha: al reemplazarla se ve la nueva
+  const propia = portadaPropia(g.name);
+  if (propia) return { cover: `/portada/${encodeURIComponent(path.basename(propia))}?v=${Math.round(fs.statSync(propia).mtimeMs)}` };
   if (g.tipo !== 'juego') return {};
   const t = g.appid ? { id: g.appid } : await enTienda(g.name);
   if (!t) return {};
@@ -786,11 +788,13 @@ function readBody(req) {
 
 http.createServer(async (req, res) => {
   // Portadas propias de la biblioteca: <img> no manda Origin; solo sirve imágenes de la carpeta portadas
-  const portada = req.method === 'GET' && req.url.match(/^\/portada\/(\d+)$/);
+  const portada = req.method === 'GET' && req.url.match(/^\/portada\/([^/?]+)(\?.*)?$/);
   if (portada) {
-    const g = games.find(x => x.id === portada[1]);
-    const f = g && portadaPropia(g.name);
-    if (!f) { res.writeHead(404).end(); return; }
+    let nombre = '';
+    try { nombre = path.basename(decodeURIComponent(portada[1])); } catch {}
+    const f = path.join(PORTADAS_DIR, nombre);
+    // Solo imágenes de la carpeta portadas (basename: nada de «..\»)
+    if (!/\.(jpe?g|png|webp)$/i.test(nombre) || !fs.existsSync(f)) { res.writeHead(404).end(); return; }
     const tipo = { '.png': 'image/png', '.webp': 'image/webp' }[path.extname(f).toLowerCase()] || 'image/jpeg';
     res.writeHead(200, { 'Content-Type': tipo, 'Cache-Control': 'max-age=300' });
     fs.createReadStream(f).pipe(res);
