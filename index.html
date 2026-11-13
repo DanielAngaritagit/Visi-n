@@ -876,7 +876,7 @@ function streaming(phrase) {
   openInApp(key, APPS[key].search(title));
   return `Buscando «${title}» en ${APPS[key].name}.`;
 }
-let vaultPath = '', games = [], gamesTried = false, gamesLoadedAt = 0;
+let vaultPath = '', games = [], rutinas = [], gamesTried = false, gamesLoadedAt = 0;
 const needBridge = CLOUD
   ? 'Tu PC no está conectado: Claude, tu cerebro, los juegos y los ventiladores vuelven cuando lo enciendas.'
   : 'El motor no responde. Arranca solo con Windows; si acabas de encender el equipo, espera unos segundos.';
@@ -983,6 +983,16 @@ function localCommand(t, retry = false) {
   // …y «a ver» en vez de «abre»: «a ver YouTube». Decir solo un sitio («YouTube») también lo abre
   if (SITES[s] || (/\ba ver /.test(crudo) && findGame(s))) s = 'abre ' + s;
   const sites = Object.keys(SEARCH).join('|');
+
+  // Rutinas: una frase hace varias cosas en el PC («modo juego»)
+  const rutina = rutinas.find(r => r.frases.some(f => norm(f) === s));
+  if (rutina) {
+    if (!bridgeUp) return needBridge;
+    return post('/rutina', { nombre: rutina.nombre }).then(r => {
+      showFans(r.fans);
+      return r.dice + (r.fallos.length ? ` (No pude con todo: ${r.fallos.join('; ')})` : '');
+    });
+  }
 
   // Controles multimedia (YouTube, YouTube Music, Spotify…)
   for (const [rx, key, msg] of MEDIA) if (rx.test(s)) {
@@ -1429,6 +1439,8 @@ async function loadGames() {
     const r = await fetch(BRIDGE + '/games');
     if (!r.ok) throw new Error();
     games = await r.json(); // juegos y programas del PC (cada uno con su tipo)
+    // Rutinas del PC (rutinas.json): «modo juego»…
+    fetch(BRIDGE + '/rutinas').then(r => r.ok ? r.json() : []).then(l => rutinas = l).catch(() => {});
     const chips = (list, empty) => list.length
       ? list.map(g => `<button class="chip" data-game="${esc(g.id)}">${esc(g.name)}</button>`).join('')
       : `<span class="empty">${empty}</span>`;

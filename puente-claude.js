@@ -255,6 +255,25 @@ const GAME_RX = /minecraft|prism launcher|roblox player|xbox$|rockstar|fortnite|
 // Programas de trabajo y de uso diario que Visión puede abrir (lista cerrada, por nombre exacto del menú Inicio)
 const PROGRAM_RX = /^(visual studio code|pgadmin 4|administrador de hyper-v|s[ií]mbolo del sistema|windows powershell|discord|obs studio|google chrome|cisco packet tracer)$/i;
 let games = [], gamesAt = 0;
+const GAME_DIRS = ['C:\\Games'];
+// .exe principal de la carpeta de un juego: el que se llama como la carpeta o, si no, el más grande
+// (sin desinstaladores, reportes de errores, instaladores ni redistribuibles)
+function mainExe(dir) {
+  const exes = [];
+  const walk = (d, depth) => {
+    for (const f of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, f.name);
+      if (f.isDirectory() && depth < 2 && !/^(redist|_commonredist|directx|vcredist|support)$/i.test(f.name)) walk(p, depth + 1);
+      else if (f.isFile() && /\.exe$/i.test(f.name) && !/unins|crash|report|install|setup|redist|vc_?redist|dxsetup|update|helper|cef/i.test(f.name)) exes.push(p);
+    }
+  };
+  try { walk(dir, 0); } catch { return null; }
+  const clave = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const carpeta = clave(path.basename(dir));
+  const parecido = p => { const n = clave(path.basename(p, '.exe')); return n.length >= 3 && (n.includes(carpeta) || carpeta.includes(n)); };
+  return exes.find(parecido)
+    || exes.sort((a, b) => fs.statSync(b).size - fs.statSync(a).size)[0] || null;
+}
 async function listGames() {
   if (Date.now() - gamesAt < 300000) return games;
   const found = new Map();
@@ -289,6 +308,14 @@ async function listGames() {
     const extra = JSON.parse(fs.readFileSync(path.join(__dirname, 'juegos-extra.json'), 'utf8'));
     for (const g of extra) if (g.name && /\.exe$/i.test(g.path) && fs.existsSync(g.path)) found.set(g.name, { app: g.path, tipo: 'juego' });
   } catch {}
+  // Juegos sueltos (ISO, repacks): cada carpeta de C:\Games aparece sola con su .exe principal
+  for (const base of GAME_DIRS) {
+    for (const d of fs.existsSync(base) ? fs.readdirSync(base, { withFileTypes: true }) : []) {
+      if (!d.isDirectory() || found.has(d.name)) continue;
+      const exe = mainExe(path.join(base, d.name));
+      if (exe) found.set(d.name, { app: exe, tipo: 'juego' });
+    }
+  }
   games = [...found].map(([name, t], i) => ({ id: String(i), name, ...t })).sort((a, b) => a.name.localeCompare(b.name));
   gamesAt = Date.now();
   return games;
@@ -430,6 +457,25 @@ function closeApp(g) {
   });
 }
 
+// Rutinas (rutinas.json): una frase hace varias cosas. Acciones: {ventiladores: on|off}, {abrir: enlace o
+// steam://…}, {app: AppID del menú Inicio}, {carpeta: ruta}. Se leen en cada uso: editar el archivo basta.
+const RUTINAS_FILE = path.join(__dirname, 'rutinas.json');
+function readRutinas() {
+  try { return JSON.parse(fs.readFileSync(RUTINAS_FILE, 'utf8').replace(/^﻿/, '')); } catch { return {}; }
+}
+async function runRutina(r) {
+  const fallos = [];
+  for (const a of r.acciones || []) {
+    try {
+      if (a.ventiladores) { cancelCooldown(); await fans(a.ventiladores); }
+      else if (a.abrir && /^(https|steam):\/\//.test(a.abrir)) openUrl(a.abrir);
+      else if (a.app) openApp(a.app);
+      else if (a.carpeta && fs.existsSync(a.carpeta)) run('explorer.exe', [a.carpeta]);
+    } catch (e) { fallos.push(e.message); }
+  }
+  return { dice: r.dice || 'Listo.', fans: !!fanState?.on, fallos };
+}
+
 // Búsqueda en YouTube sin clave de API: toma el primer video de la página de resultados
 async function youtubeFirst(q) {
   const r = await fetch('https://www.youtube.com/results?hl=es&search_query=' + encodeURIComponent(q), {
@@ -490,6 +536,14 @@ http.createServer(async (req, res) => {
       }
       g.url ? openUrl(g.url) : openApp(g.app);
       return res.writeHead(200).end(JSON.stringify({ name: g.name, fans: await fansForGame(g) }));
+    }
+    if (req.method === 'GET' && req.url === '/rutinas') {
+      return res.writeHead(200).end(JSON.stringify(Object.entries(readRutinas()).map(([nombre, r]) => ({ nombre, frases: r.frases || [] }))));
+    }
+    if (req.method === 'POST' && req.url === '/rutina') {
+      const r = readRutinas()[String((await readBody(req)).nombre || '')];
+      if (!r) return res.writeHead(404).end(JSON.stringify({ error: 'No tengo esa rutina.' }));
+      return res.writeHead(200).end(JSON.stringify(await runRutina(r)));
     }
     if (req.method === 'POST' && req.url === '/close') {
       const { id } = await readBody(req);

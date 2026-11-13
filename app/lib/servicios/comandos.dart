@@ -121,12 +121,14 @@ Future<void> _abrir(String url) => launchUrl(Uri.parse(url), mode: LaunchMode.ex
 
 class Comandos {
   static List<Map<String, dynamic>> juegos = [];
+  static List<Map<String, dynamic>> rutinas = []; // «modo juego»… (rutinas.json del PC)
   static DateTime _juegosCargados = DateTime(2000);
 
   static Future<void> cargarJuegos() async {
     _juegosCargados = DateTime.now();
     try {
       juegos = await Motor.juegos();
+      rutinas = await Motor.rutinas();
     } catch (_) {}
   }
 
@@ -145,6 +147,14 @@ class Comandos {
       s = 'abre $s';
     }
     final enPc = RegExp(r'\s+en (el |mi )?(pc|computador|computadora|portatil|laptop)$');
+
+    // Rutinas: una frase hace varias cosas en el PC («modo juego»)
+    final rutina = rutinas.where((r) => (r['frases'] as List).any((f) => norm('$f') == s)).firstOrNull;
+    if (rutina != null) {
+      final r = await Motor.post('/rutina', {'nombre': rutina['nombre']});
+      final fallos = (r['fallos'] as List?) ?? [];
+      return '${r['dice']}${fallos.isEmpty ? '' : ' (No pude con todo: ${fallos.join('; ')})'}';
+    }
 
     // Celular: «abre X» abre la app del celular si la tiene (WhatsApp, Instagram, Among Us…); si no, sigue
     // abajo y se busca en tu PC. «abre X en el PC» va directo al PC.

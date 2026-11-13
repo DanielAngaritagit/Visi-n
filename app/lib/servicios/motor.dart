@@ -33,6 +33,13 @@ class Motor {
     return (jsonDecode(utf8.decode(r.bodyBytes)) as List).cast<Map<String, dynamic>>();
   }
 
+  /// Rutinas del PC (rutinas.json): [{nombre, frases}]
+  static Future<List<Map<String, dynamic>>> rutinas() async {
+    final r = await http.get(Uri.parse('$_base/rutinas'), headers: _cabeceras).timeout(const Duration(seconds: 20));
+    if (r.statusCode != 200) return [];
+    return (jsonDecode(utf8.decode(r.bodyBytes)) as List).cast<Map<String, dynamic>>();
+  }
+
   static Future<Map<String, dynamic>> post(String ruta, [Map<String, dynamic> datos = const {}]) async {
     final r = await http
         .post(Uri.parse('$_base$ruta'), headers: _cabeceras, body: jsonEncode(datos))
