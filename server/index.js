@@ -15,6 +15,7 @@ const ROOT = path.join(__dirname, '..');
 
 // Archivos públicos (lista cerrada): lo necesario para instalar la app y mostrar la pantalla de acceso
 const PUBLIC = {
+  'privacidad.html': 'text/html; charset=utf-8', // la exige Google para pedir permisos de Calendar y Tasks
   'sw.js': 'text/javascript; charset=utf-8',
   'manifest.json': 'application/manifest+json; charset=utf-8',
   'icon-192.png': 'image/png',
