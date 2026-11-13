@@ -13,6 +13,8 @@ const ALLOWED = new Set([
   'POST /launch', 'POST /close', 'POST /rutina', 'POST /play', 'POST /media', 'POST /fans',
   'POST /chat', 'POST /log', 'POST /warm', 'POST /reset', 'POST /restart'
 ]);
+// …y las portadas propias de la biblioteca (solo un nombre de imagen, sin carpetas)
+const PORTADA_RX = /^GET \/portada\/[^/\\?]+\.(jpe?g|png|webp)$/i;
 const CONFIG = process.env.VISION_NUBE || path.join(process.env.LOCALAPPDATA || os.homedir(), 'Vision', 'nube.json');
 
 /* ---------- Copia del Segundo Cerebro en la nube ---------- */
@@ -117,7 +119,7 @@ module.exports = function startCloudLink(localPort, log = console.log, vault = n
   async function handle(m) {
     const send = o => { if (ws.readyState === 1) ws.send(JSON.stringify({ id: m.id, ...o })); };
     const reply = (status, data) => { send({ type: 'head', status, contentType: 'application/json; charset=utf-8' }); send({ type: 'chunk', data: JSON.stringify(data) }); send({ type: 'end' }); };
-    if (!ALLOWED.has(`${m.method} ${m.path}`)) return reply(403, { error: 'Acción no permitida desde la nube.' });
+    if (!ALLOWED.has(`${m.method} ${m.path}`) && !PORTADA_RX.test(`${m.method} ${m.path}`)) return reply(403, { error: 'Acción no permitida desde la nube.' });
     try {
       const r = await fetch(`http://127.0.0.1:${localPort}${m.path}`, {
         method: m.method,
@@ -125,6 +127,12 @@ module.exports = function startCloudLink(localPort, log = console.log, vault = n
         body: m.method === 'GET' ? undefined : (m.body || '{}')
       });
       send({ type: 'head', status: r.status, contentType: r.headers.get('content-type') });
+      // Imágenes (portadas de la biblioteca): el enlace solo lleva texto, así que van en base64 y en trozos
+      if (/^image\//.test(r.headers.get('content-type') || '')) {
+        const b64 = Buffer.from(await r.arrayBuffer()).toString('base64');
+        for (let i = 0; i < b64.length; i += 256 * 1024) send({ type: 'chunk', b64: b64.slice(i, i + 256 * 1024) });
+        return send({ type: 'end' });
+      }
       const reader = r.body.getReader(), dec = new TextDecoder();
       for (;;) {
         const { value, done } = await reader.read();

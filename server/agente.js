@@ -12,6 +12,8 @@ const ALLOWED = new Set([
   'POST /launch', 'POST /close', 'POST /rutina', 'POST /play', 'POST /media', 'POST /fans',
   'POST /chat', 'POST /log', 'POST /warm', 'POST /reset', 'POST /restart'
 ]);
+// …y las portadas propias de la biblioteca (solo un nombre de imagen, sin carpetas)
+const PORTADA_RX = /^GET \/portada\/[^/\\?]+\.(jpe?g|png|webp)$/i;
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
 
 let agent = null, agentInfo = null;
@@ -48,7 +50,7 @@ function handleUpgrade(req, socket, head) {
       const p = pending.get(m.id);
       if (!p) return;
       if (m.type === 'head') p.head(m.status, m.contentType);
-      else if (m.type === 'chunk') p.chunk(String(m.data));
+      else if (m.type === 'chunk') p.chunk(typeof m.b64 === 'string' ? Buffer.from(m.b64, 'base64') : String(m.data)); // b64: imagen
       else if (m.type === 'end') p.end();
     });
     ws.on('close', () => {
@@ -95,7 +97,7 @@ setInterval(() => { if (agent) try { agent.ping(); } catch {} }, 25000).unref();
 
 function forward(res, method, path, body) {
   const fail = (status, error) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...HEADERS }); res.end(JSON.stringify({ error })); };
-  if (!ALLOWED.has(`${method} ${path}`)) return fail(404, 'No existe.');
+  if (!ALLOWED.has(`${method} ${path}`) && !PORTADA_RX.test(`${method} ${path}`)) return fail(404, 'No existe.');
   if (!agent || agent.readyState !== 1) return fail(503, 'Tu PC no está conectado: Claude, tu cerebro, los juegos y los ventiladores vuelven cuando lo enciendas.');
 
   const id = crypto.randomUUID();
@@ -106,7 +108,9 @@ function forward(res, method, path, body) {
       head(status, type) {
         if (started) return;
         started = true;
-        res.writeHead(status || 200, { 'Content-Type': type || 'application/json; charset=utf-8', ...HEADERS });
+        // Las portadas llevan su fecha en la dirección (?v=): se pueden guardar una hora en el navegador
+        const imagen = /^image\//.test(type || '');
+        res.writeHead(status || 200, { 'Content-Type': type || 'application/json; charset=utf-8', ...HEADERS, ...(imagen && { 'Cache-Control': 'private, max-age=3600' }) });
       },
       chunk(data) { p.head(200); res.write(data); },
       end() { p.head(204); res.end(); finish(); },
