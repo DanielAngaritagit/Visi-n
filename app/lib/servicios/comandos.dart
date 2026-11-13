@@ -159,7 +159,7 @@ class Comandos {
     }
 
     // Recordatorios (Google Calendar), tareas (Google Tasks), alarmas y temporizadores (Reloj del celular)
-    if (_recordatorio.hasMatch(s)) {
+    if (_recordatorio.hasMatch(s) && !_pregunta.hasMatch(s)) {
       final r = await Nube.recordatorio(texto);
       if (r['alarma'] is Map && !await Celular.alarma(r['alarma'])) return 'No pude crear la alarma: tu celular no tiene una app de reloj compatible.';
       if (r['temporizador'] is Map && !await Celular.temporizador(r['temporizador'])) return 'No pude crear el temporizador en el reloj del celular.';
@@ -357,7 +357,9 @@ class Comandos {
   // confirma el motor: responde {confirmar} y Visión pregunta antes de hacerlo (igual que la web).
   static (Map<String, dynamic>, DateTime)? _confirmacion;
   // «Recuérdame…», «agrega a mis tareas…», «pon una alarma…», «temporizador de…» (igual que la web)
-  static final _recordatorio = RegExp(r'^(recuerdame|recordame|acuerdame|ponme un recordatorio|pon un recordatorio|crea un recordatorio|agrega un recordatorio|agenda|agendame)\b|\b(alarma|despiertame|despertador|temporizador|cuenta regresiva)\b|\b(mis tareas|nueva tarea|una tarea|a tareas)\b');
+  static final _recordatorio = RegExp(r'\b(recordatorios?|recuerdame|recordame|acuerdame|recordarme|agendame|alarma|despiertame|despertador|temporizador|cuenta regresiva|mis tareas|nueva tarea|una tarea|a tareas|no me dejes olvidar|que no se me olvide)\b|^agenda\b|^avisame (en|a las|manana|el|cuando)\b|\b(anota|apunta|pon|agrega|anade) (en|a) (mi |el )?(calendario|agenda)\b');
+  // Las preguntas («¿qué recordatorios tengo?») y lo de borrar van a Claude, que lee tu calendario
+  static final _pregunta = RegExp(r'^(que|cuales|cuantos|cuantas|tengo|hay|muestrame|lista|dime|ver|revisa|lee|borra|elimina|quita|cancela)\b');
   static const _pc = r'(?:el |mi |la )?(?:pc|computador|computadora|equipo|portatil|laptop)';
   static Map<String, dynamic>? _ordenSistema(String s) {
     var m = RegExp('^(?:apaga|apagar|apagame) $_pc(?: en (\\d+|un|una|media) (minutos?|horas?))?\$').firstMatch(s);

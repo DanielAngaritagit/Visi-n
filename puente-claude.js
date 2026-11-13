@@ -50,7 +50,11 @@ const SYSTEM = `Responde como VISIÓN, en español. Empieza con 1 o 2 frases que
   `Los mensajes suelen venir dictados por voz y pueden traer errores de transcripción: interpreta la intención más ` +
   `probable (p. ej. «Warsaw» = Warzone, «a ver YouTube» = abre YouTube). Visión abre y cierra apps, juegos, sitios y música ` +
   `y controla el PC por su cuenta («abre X», «cierra X», «pon X», «apaga el PC», «sube el brillo», «toma una captura»); si te llega una orden así es que no la reconoció: no busques en el cerebro, responde ` +
-  `en una frase qué entendiste y cómo pedirlo. Si el mensaje es corto o ambiguo, pregunta en una sola frase, sin listas.`;
+  `en una frase qué entendiste y cómo pedirlo. Si el mensaje es corto o ambiguo, pregunta en una sola frase, sin listas. ` +
+  // Los recordatorios, tareas y alarmas los crea Visión (Calendar, Tasks y el Reloj del celular), no tú
+  `Recordatorios, tareas, alarmas y temporizadores los crea Visión cuando Daniel dice «recuérdame…», «agrega a mis tareas…» o ` +
+  `«pon una alarma…»; si te llega un pedido así, no lo crees tú ni digas que lo hiciste: dile cómo pedirlo. Nunca afirmes haber ` +
+  `hecho algo que no hiciste con tus herramientas.`;
 const BASE_ARGS = [
   '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', MODEL,
   '--append-system-prompt', SYSTEM,

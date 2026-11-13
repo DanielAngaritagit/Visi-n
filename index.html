@@ -448,7 +448,10 @@ const history = []; // {role:'user'|'assistant', text}
 const fecha = () => new Date().toLocaleDateString('es', { dateStyle: 'full' });
 const SYSTEM = `Eres VISIÓN, un asistente personal estilo JARVIS: elegante, leal, conciso y con un toque de humor. ` +
   `Respondes siempre en español, en frases cortas aptas para ser leídas en voz alta (sin markdown, sin listas largas). ` +
-  `Las horas, siempre en formato de 12 horas (por ejemplo «7:45 p. m.»). Hoy es ${fecha()}.`;
+  `Las horas, siempre en formato de 12 horas (por ejemplo «7:45 p. m.»). Hoy es ${fecha()}. ` +
+  // Nunca fingir acciones: crear recordatorios, alarmas, tareas o abrir cosas lo hace Visión, no el modelo
+  `No puedes crear recordatorios, alarmas, temporizadores, eventos ni tareas, ni abrir apps: NUNCA digas que lo hiciste. ` +
+  `Si te lo piden, di que lo pidan así: «recuérdame en 5 minutos tomar agua», «pon una alarma a las 6» o «agrega a mis tareas…».`;
 const RESEARCHER = `Eres el módulo de investigación de VISIÓN. Busca en Google la información actual y relevante para el último mensaje del usuario ` +
   `y entrega un informe en español con hechos concretos: datos, cifras, fechas, nombres y de dónde salen. ` +
   `No redactes la respuesta final; otro modelo la escribirá a partir de tu informe.`;
@@ -1051,7 +1054,10 @@ function ordenSistema(s) {
 }
 let confirmacion = null; // {datos, at}: lo que espera tu «sí»
 // «Recuérdame…», «agrega a mis tareas…», «pon una alarma…», «temporizador de…»
-const RECORDATORIO_RX = /^(recuerdame|recordame|acuerdame|ponme un recordatorio|pon un recordatorio|crea un recordatorio|agrega un recordatorio|agenda|agendame)\b|\b(alarma|despiertame|despertador|temporizador|cuenta regresiva)\b|\b(mis tareas|nueva tarea|una tarea|a tareas)\b/;
+// (cualquier forma de pedirlo: «haz un recordatorio…», «avísame en 10 minutos…», «no me dejes olvidar…»; las
+// preguntas como «¿qué recordatorios tengo?» van a Claude, que lee tu calendario)
+const RECORDATORIO_RX = /\b(recordatorios?|recuerdame|recordame|acuerdame|recordarme|agendame|alarma|despiertame|despertador|temporizador|cuenta regresiva|mis tareas|nueva tarea|una tarea|a tareas|no me dejes olvidar|que no se me olvide)\b|^agenda\b|^avisame (en|a las|manana|el|cuando)\b|\b(anota|apunta|pon|agrega|anade) (en|a) (mi |el )?(calendario|agenda)\b/;
+const PREGUNTA_RX = /^(que|cuales|cuantos|cuantas|tengo|hay|muestrame|lista|dime|ver|revisa|lee|borra|elimina|quita|cancela)\b/;
 const NUBE = 'https://vision-rs2t.onrender.com'; // la Visión local conecta Google en la nube (allí vive el permiso)
 function sistemaPC(datos) {
   if (!bridgeUp) return needBridge;
@@ -1085,7 +1091,7 @@ function localCommand(t, retry = false) {
     window.open(CLOUD ? '/api/google/conectar' : NUBE + '/api/google/conectar', '_blank');
     return 'Abrí la página de Google: elige tu cuenta y acepta los permisos de Calendar y Tasks. Si dice «Google no verificó esta app», entra por Avanzado.';
   }
-  if (RECORDATORIO_RX.test(s)) {
+  if (RECORDATORIO_RX.test(s) && !PREGUNTA_RX.test(s)) {
     const pedir = CLOUD
       ? fetch('/api/recordatorio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: t }) }).then(r => r.json())
       : bridgeUp ? post('/recordatorio', { texto: t }) : Promise.resolve({ dice: needBridge });
