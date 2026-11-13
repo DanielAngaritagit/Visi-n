@@ -803,7 +803,8 @@ const SITES = {
 // Lo que el dictado suele agregar antes del comando: «hola visión, …», «oye jarvis …»
 function stripWake(s) {
   let prev;
-  do { prev = s; s = s.replace(/^(hola|oye|hey|ey|ok|okay|bueno|a ver|por favor|porfa|vision|fision|bision|vicion|jarvis)\b\s*/, ''); } while (s !== prev);
+  // [vbf]i[sc]i… cubre cómo el dictado escribe «Visión»: «bision», «fision», «vicion», «visiña», «visi»…
+  do { prev = s; s = s.replace(/^(hola|oye|hey|ey|ok|okay|bueno|a ver|por favor|porfa|[vbf]i[sc]i(?:on|na|o|n)?|jarvis)\b\s*/, ''); } while (s !== prev);
   return s.replace(/\s+(por favor|porfa|porfavor)$/, '');
 }
 const SEARCH = {
@@ -907,7 +908,8 @@ function findGame(q) {
     .replace(/^(chrome|google chrome|navegador)$/, 'google chrome')
     .replace(/^(cisco )?(packet|paquet|paquete) ?tracer$|^cisco$/, 'cisco packet tracer')
     // Warzone, Black Ops y Modern Warfare se abren desde Call of Duty en Steam
-    .replace(/\b(cod|warzone|guarzon|war zone|black ops|bo[67]|modern warfare|mw[23])\b.*$/, 'call of duty')
+    // (el dictado suele escribir «warsaw», «warzon», «guarzon», «war zone»…)
+    .replace(/\b(cod|(?:gu|w)ar ?[sz][oa]\w*|black ops|bo[67]|modern warfare|mw[23])\b.*$/, 'call of duty')
     .replace(/\b(rdr2?|red dead 2)\b/, 'red dead redemption 2')
     .replace(/\b(dragon ?bol+|dragonball|dbz)\b/, 'dragon ball');
   const qw = words(q);
@@ -973,7 +975,13 @@ function openPhoneApp(app) {
   return `Abriendo ${app.name} en el celular.`;
 }
 function localCommand(t, retry = false) {
-  const s = stripWake(norm(t).replace(/[¿?¡!.,:;]/g, ' ').replace(/\s+/g, ' ').trim());
+  const crudo = norm(t).replace(/[¿?¡!.,:;]/g, ' ').replace(/\s+/g, ' ').trim();
+  let s = stripWake(crudo)
+    // El dictado a veces oye «con» en vez de «pon» («con música de Feid») y escribe YouTube como «jotu», «yutu»…
+    .replace(/^con (?=(la |el |un |una )?(musica|cancion|video|tema)\b)/, 'pon ')
+    .replace(/\b(jo|yu|llu|you) ?tu(b|be|bi)?\b/g, 'youtube');
+  // …y «a ver» en vez de «abre»: «a ver YouTube». Decir solo un sitio («YouTube») también lo abre
+  if (SITES[s] || (/\ba ver /.test(crudo) && findGame(s))) s = 'abre ' + s;
   const sites = Object.keys(SEARCH).join('|');
 
   // Controles multimedia (YouTube, YouTube Music, Spotify…)
@@ -1029,13 +1037,29 @@ function localCommand(t, retry = false) {
       ? `No encontré ese juego. Tienes: ${games.filter(g => g.tipo !== 'programa').map(g => g.name).join(', ')}.` : needBridge;
   }
 
+  // Cerrar juegos y programas del PC. Tras un juego los ventiladores siguen al máximo unos minutos para
+  // que se enfríe y luego vuelven solos a normal (lo decide el motor)
+  m = s.match(/^(?:cierra|cerrar|cierrame|termina|mata|sal de|salte de)\s+(?:el |la |a |al |mi )?(.+)$/);
+  if (m && !/^(la )?sesion$/.test(m[1])) {
+    const name = m[1].replace(/\s+en (el |mi )?(pc|computador|computadora|portatil|laptop)$/, '');
+    const g = findGame(name);
+    if (!g && bridgeUp && !retry && Date.now() - gamesLoadedAt > 30000) return loadGames().then(() => localCommand(t, true));
+    if (g) return post('/close', { id: g.id }).then(r => {
+      if (!r.cerrados && !r.quedan) return `${r.name} no está abierto en tu PC.`;
+      if (r.quedan) return r.denegados ? `No pude cerrar ${r.name}: está corriendo como administrador.` : `${r.name} sigue abierto: parece que te pregunta algo, como guardar cambios.`;
+      return `Cerré ${r.name}.${r.enfriar ? ` Los ventiladores siguen al máximo ${r.enfriar} minutos para que se enfríe y luego vuelven a normal.` : ''}`;
+    });
+    if (!bridgeUp) return needBridge;
+  }
+
   // Música (YouTube Music por defecto) y videos (YouTube)
   // Tolerante al dictado: «repruce …» se entiende como «reproduce …», y cualquier frase que termine en
   // «en YouTube (Music)» se reproduce aunque el verbo salga mal o no esté
   m = s.match(/^(?:quiero escuchar|quiero ver)\s+(.+)$/);
   if (!m) {
     const [w, ...rest] = s.split(' ');
-    if (rest.length && (PLAY_VERBS.includes(w) || (w.length >= 5 && PLAY_VERBS.some(v => v.length >= 5 && similar(w, v))))) m = [s, rest.join(' ')];
+    // Parecido solo con «reproduce» («repruce»…): con «canta» o «toca» atrapaba «cuéntame un chiste»
+    if (rest.length && (PLAY_VERBS.includes(w) || (w.length >= 5 && PLAY_VERBS.some(v => v.startsWith('reprodu') && similar(w, v))))) m = [s, rest.join(' ')];
   }
   if (!m && /\s+en youtube( music)?$/.test(s) && !/^(busca|buscar|encuentra|abre|abrir)\b/.test(s)) m = [s, s];
   if (m && !/^(el )?modo /.test(m[1])) {
