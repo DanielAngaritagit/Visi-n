@@ -124,7 +124,122 @@ function crearTarea(email, { titulo, notas, fecha }) {
 const ahoraLocal = () => new Date().toLocaleString('es-CO', { timeZone: ZONA, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
 const isoLocal = (d = new Date()) => new Date(d.getTime() - 5 * 3600000).toISOString().slice(0, 16); // Colombia: UTC−5 todo el año
 
+/* Primero sin Gemini: las frases típicas se entienden aquí (más rápido y sin depender de que Gemini esté libre).
+   «en 5 minutos», «en media hora», «a las 3», «mañana a las 8 de la noche», «el lunes», «alarma a las 6 y media»,
+   «temporizador de 10 minutos», números en letras… Si algo no encaja, devuelve null y responde Gemini. */
+const NUM = { un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11,
+  doce: 12, trece: 13, catorce: 14, quince: 15, veinte: 20, veinticinco: 25, treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, noventa: 90 };
+const numero = w => /^\d+$/.test(w) ? Number(w) : NUM[w];
+const DIAS = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+const normal = t => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[¿?¡!.,;«»"]/g, ' ').replace(/\s+/g, ' ').trim();
+const relojColombia = (ms = Date.now()) => new Date(ms - 5 * 3600000); // sus campos UTC son la hora de Colombia
+
+// El título se arma sin tildes ni mayúsculas; aquí se recuperan las palabras tal como las escribiste
+// («llamar a diana» → «llamar a Diana», «clase de netacad» → «clase de NetAcad»)
+function conTildes(titulo, original) {
+  const orig = original.split(/\s+/).map(w => w.replace(/^[¿¡«"(]+|[?!.,;:»")]+$/g, '')).filter(Boolean);
+  const buscadas = titulo.split(' ');
+  for (let i = 0; i + buscadas.length <= orig.length; i++) {
+    if (buscadas.every((w, j) => normal(orig[i + j]) === w)) return orig.slice(i, i + buscadas.length).join(' ');
+  }
+  return titulo;
+}
+
+function interpretarLocal(texto) {
+  let s = normal(texto);
+  const ahora = relojColombia();
+  const iso = d => d.toISOString().slice(0, 16), quitar = rx => { s = s.replace(rx, ' ').replace(/\s+/g, ' ').trim(); };
+  let tipo = /\b(alarma|despiertame|despertador)\b/.test(s) ? 'alarma'
+    : /\b(temporizador|cuenta regresiva)\b/.test(s) ? 'temporizador'
+    : /\b(mis tareas|nueva tarea|una tarea|a tareas|lista de tareas)\b/.test(s) ? 'tarea' : 'evento';
+
+  // Plazo: «en 5 minutos», «en una hora», «en media hora», «de 10 minutos» (temporizador)
+  let segundos = null, m;
+  if ((m = s.match(/\b(?:en|de|por) (media hora|un cuarto de hora|(\d+|[a-z]+)(?: y (media|\d+|[a-z]+))? (segundos?|minutos?|horas?))\b/))) {
+    if (m[1] === 'media hora') segundos = 1800;
+    else if (m[1] === 'un cuarto de hora') segundos = 900;
+    else {
+      const n = numero(m[2]); if (n == null) return null;
+      const extra = m[3] === 'media' ? 0.5 : m[3] ? (numero(m[3]) ?? 0) / (m[4].startsWith('hora') ? 60 : 1) : 0;
+      segundos = Math.round((n + extra) * (m[4].startsWith('seg') ? 1 : m[4].startsWith('min') ? 60 : 3600));
+    }
+    quitar(m[0]);
+  }
+  if (tipo === 'temporizador') return segundos ? { tipo, segundos, titulo: 'Temporizador' } : null;
+
+  // Día: hoy, mañana, pasado mañana, el lunes…
+  let dia = null; // días desde hoy
+  if ((m = s.match(/\bpasado manana\b/))) { dia = 2; quitar(m[0]); }
+  else if (/(?<!la )\bmanana\b/.test(s)) { dia = 1; quitar(/(?<!la )\bmanana\b/); } // «de la mañana» es la franja, no el día
+  else if ((m = s.match(/\bhoy\b/))) { dia = 0; quitar(m[0]); }
+  else if ((m = s.match(/\b(?:el |este |el proximo |proximo )?(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/))) {
+    dia = (DIAS.indexOf(m[1]) - ahora.getUTCDay() + 7) % 7 || 7; quitar(m[0]);
+  }
+
+  // Hora: «a las 3», «a las 6 y media», «a las 7:45», «a las 8 de la noche», «a las 3 pm», «al mediodía»
+  let hora = null, minuto = 0;
+  if ((m = s.match(/\b(?:a las|a la|para las|tipo) (\d{1,2}|[a-z]+)(?::(\d{2})| y (media|cuarto|\d+|[a-z]+))?(?: (?:de la |en la |por la )?(manana|tarde|noche|madrugada)| (am|pm|a m|p m))?\b/))) {
+    hora = numero(m[1]); if (hora == null || hora > 23) return null;
+    minuto = m[2] ? Number(m[2]) : m[3] === 'media' ? 30 : m[3] === 'cuarto' ? 15 : m[3] ? (numero(m[3]) ?? 0) : 0;
+    const franja = m[4] || (m[5] && (m[5].startsWith('p') ? 'tarde' : 'manana'));
+    if (franja && hora < 12 && /tarde|noche/.test(franja)) hora += 12;
+    if (franja === 'manana' && hora === 12) hora = 0;
+    if (!franja && hora <= 12 && tipo !== 'alarma') {
+      // Sin «de la tarde» (las alarmas quedan en la mañana): sin día, la próxima vez que llegue esa hora;
+      // con día («el lunes a las 3»), de 1 a 6 es en la tarde
+      const hoyMin = ahora.getUTCHours() * 60 + ahora.getUTCMinutes();
+      if (dia == null ? (hora * 60 + minuto <= hoyMin && (hora + 12) * 60 + minuto > hoyMin && hora < 12) : (hora >= 1 && hora <= 6)) hora += 12;
+    }
+    quitar(m[0]);
+  } else if ((m = s.match(/\bal mediodia\b/))) { hora = 12; quitar(m[0]); }
+  else if ((m = s.match(/\b(?:en|por|de) la (manana|tarde|noche)\b/))) { hora = { manana: 8, tarde: 15, noche: 20 }[m[1]]; quitar(m[0]); }
+
+  if (tipo === 'alarma') return hora != null ? { tipo, hora, minuto, titulo: 'Alarma' } : null;
+
+  // Título: lo que queda sin las palabras de la orden
+  quitar(/\b(hazme|haz|crea|creame|ponme|pon|agrega|agregame|anade|programa|programame|anota|apunta|recuerdame|recordame|acuerdame|recordarme|avisame|agendame|agenda|no me dejes olvidar|que no se me olvide|por favor|porfa)\b/g);
+  quitar(/\b(un |el |una )?(recordatorio|aviso|evento|tarea|nueva tarea)\b/g);
+  quitar(/\b(en|a) (mi |mis |el |la )?(calendario|agenda|lista de tareas|tareas)\b/g);
+  let titulo = s.replace(/^((de|que|para|a|sobre|con|el|la|lo|un|una|unos|unas) )+/, '').replace(/( (de|que|para|a|en))+$/, '').trim();
+  if (!titulo) return null;
+  titulo = conTildes(titulo, texto);
+  titulo = titulo.charAt(0).toUpperCase() + titulo.slice(1);
+
+  if (tipo === 'tarea' || (segundos == null && hora == null)) {
+    const fecha = dia != null ? iso(relojColombia(Date.now() + dia * 864e5)).slice(0, 10) : null;
+    return { tipo: 'tarea', titulo, fecha };
+  }
+  if (segundos != null) return { tipo: 'evento', titulo, inicio: iso(relojColombia(Date.now() + segundos * 1000)) };
+  const d = relojColombia(Date.now() + (dia ?? 0) * 864e5);
+  d.setUTCHours(hora, minuto, 0, 0);
+  if (dia == null && d.getTime() <= ahora.getTime()) d.setUTCDate(d.getUTCDate() + 1); // esa hora ya pasó hoy: mañana
+  return { tipo: 'evento', titulo, inicio: iso(d) };
+}
+
+// Gemini a veces está saturado («high demand»): se reintenta y se prueba con otro modelo Flash
+let modelosFlash = null;
+async function geminiConReintentos(cuerpo) {
+  modelosFlash ??= await servicios.geminiModels()
+    .then(r => (r.data.models || []).map(x => x.name.replace('models/', '')).filter(n => /flash/.test(n) && !/image|tts|live|audio|embed/.test(n)))
+    .catch(() => []);
+  const modelos = [...new Set([process.env.GEMINI_MODEL || 'gemini-3.8-flash', ...modelosFlash])].slice(0, 4);
+  let ultimo = null;
+  for (const modelo of modelos) {
+    for (let intento = 0; intento < 2; intento++) {
+      const r = await servicios.gemini(modelo, cuerpo).catch(e => ({ status: 0, data: { error: { message: e.message } } }));
+      if (r.status === 200) return r.data;
+      ultimo = r;
+      if (![429, 500, 503, 0].includes(r.status)) break; // error que no se arregla reintentando
+      await new Promise(res => setTimeout(res, 1200));
+    }
+  }
+  console.error('Gemini no pudo interpretar un recordatorio:', ultimo?.data?.error?.message);
+  throw new Error('Ahora mismo no pude entender la fecha y hora. Pruébalo así: «recuérdame en 10 minutos…» o «recuérdame mañana a las 8…».');
+}
+
 async function interpretar(texto) {
+  const local = interpretarLocal(texto);
+  if (local) return local;
   const instruccion = `Ahora es ${ahoraLocal()} (hora de Colombia; en formato ISO local: ${isoLocal()}).
 Convierte la petición en JSON con esta forma exacta:
 {"tipo":"evento|tarea|alarma|temporizador|otro","titulo":"texto corto, sin «recuérdame»","inicio":"AAAA-MM-DDTHH:mm o null","fecha":"AAAA-MM-DD o null","hora":0-23 o null,"minuto":0-59 o null,"segundos":número o null}
@@ -135,14 +250,13 @@ Reglas:
 - «temporizador», «cuenta regresiva», «avísame en N minutos» sin nada que recordar → "temporizador" con "segundos".
 - Si dice «mañana», «el lunes», etc., calcula la fecha real a partir de hoy. «En la mañana» sin hora = 8:00; «en la tarde» = 15:00; «en la noche» = 20:00.
 - Si no es nada de esto → "otro".`;
-  const r = await servicios.gemini(process.env.GEMINI_MODEL || 'gemini-3.8-flash', {
+  const data = await geminiConReintentos({
     systemInstruction: { parts: [{ text: instruccion }] },
     contents: [{ role: 'user', parts: [{ text: texto }] }],
     generationConfig: { responseMimeType: 'application/json', temperature: 0 }
   });
-  if (r.status !== 200) throw new Error(r.data?.error?.message || 'Gemini no pudo entender el recordatorio.');
-  const salida = r.data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '{}';
-  return JSON.parse(salida);
+  const salida = data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '{}';
+  try { return JSON.parse(salida); } catch { return { tipo: 'otro' }; }
 }
 
 /* ---------- La orden completa ---------- */
