@@ -218,6 +218,7 @@ function status() {
     host: os.hostname(),
     model: MODEL,
     vault: { path: VAULT, count: notes.count, recent: notes.recent },
+    memoria: ultimaMemoria, // lo último que la memoria automática guardó (Visión lo avisa)
     today: fs.existsSync(dayFile) ? fs.readFileSync(dayFile, 'utf8') : ''
   };
 }
@@ -229,6 +230,88 @@ function logExchange({ user, assistant, by }) {
   const hora = new Date().toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit', hour12: true });
   fs.appendFileSync(file, `\n## ${hora}${by ? ' · ' + by : ''}\n**Tú:** ${user}\n\n**Visión:** ${assistant}\n`);
 }
+
+/* ---------- Memoria automática ----------
+   Lo que hablas con Visión se revisa en segundo plano 3 min después de la última conversación: un Claude
+   aparte guarda en el cerebro lo que vale la pena (decisiones, pendientes, proyectos, personas, aprendizajes,
+   datos tuyos, ideas) siguiendo la skill «memoria», sin duplicar y sin lo trivial. Lo que guarda queda en
+   Visión/Memoria.md (para revisarlo o deshacerlo) y se avisa en Visión. Lo pendiente sobrevive a reinicios. */
+const MEMORIA_PENDIENTE = path.join(__dirname, 'memoria-pendiente.json');
+const MEMORIA_LOG = path.join(VAULT, 'Visión', 'Memoria.md');
+const MEMORIA_ESPERA = 3 * 60000;
+const MEMORIA_SYSTEM = `Eres la memoria de VISIÓN. Recibes conversaciones recientes entre Daniel y Visión. Tu trabajo: guardar en ` +
+  `su Segundo Cerebro (esta carpeta) SOLO lo que valga la pena recordar a largo plazo: decisiones, pendientes y fechas, avances ` +
+  `o problemas de sus proyectos, personas (quién es, qué acordaron), aprendizajes, datos personales (estudios, empleo, dinero, ` +
+  `gustos) e ideas. Ignora lo trivial: saludos, chistes, comandos («abre X», «pon música», ventiladores), la hora, preguntas de ` +
+  `cultura general y lo que Visión solo explicó sin que Daniel aportara nada suyo. Antes de escribir lee ` +
+  `.claude/skills/memoria/SKILL.md (dónde va cada cosa) y la nota destino; agrega con su formato, enlaza con [[ ]], nunca ` +
+  `borres ni reescribas, y no dupliques lo que ya está. No edites Visión/Conversaciones ni Visión/Memoria.md. ` +
+  `Responde al final SOLO una línea JSON: {"guardado":[{"nota":"ruta/de/la nota.md","que":"lo que guardaste, en una frase"}]} ` +
+  `o {"guardado":[]} si no había nada que valiera la pena.`;
+let memoriaPendiente = (() => { try { return JSON.parse(fs.readFileSync(MEMORIA_PENDIENTE, 'utf8')); } catch { return []; } })();
+let memoriaTimer = null, memoriaCorriendo = false, ultimaMemoria = null;
+const guardarPendiente = () => fs.writeFileSync(MEMORIA_PENDIENTE, JSON.stringify(memoriaPendiente));
+function recordarLuego({ user, assistant }) {
+  if (!user || !assistant) return;
+  memoriaPendiente.push({ user: String(user).slice(0, 4000), assistant: String(assistant).slice(0, 4000), at: new Date().toLocaleString('es', { hour12: true }) });
+  guardarPendiente();
+  clearTimeout(memoriaTimer);
+  memoriaTimer = setTimeout(consolidarMemoria, MEMORIA_ESPERA);
+}
+function claudeMemoria(prompt) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('claude', ['-p', '--output-format', 'json', '--model', MODEL, '--append-system-prompt', MEMORIA_SYSTEM,
+      '--tools', 'Read,Edit,Write,Glob,Grep', '--allowedTools', 'Read', 'Glob', 'Grep', 'Edit(./**)', 'Write(./**)',
+      '--no-session-persistence'], { cwd: VAULT, windowsHide: true });
+    let out = '';
+    const timer = setTimeout(() => child.kill(), 300000);
+    child.stdout.on('data', d => out += d);
+    child.stderr.on('data', () => {});
+    child.stdin.on('error', () => {});
+    child.on('error', reject);
+    child.on('close', () => {
+      clearTimeout(timer);
+      try { const j = JSON.parse(out); j.is_error ? reject(new Error(j.result)) : resolve(String(j.result || '')); }
+      catch { reject(new Error('Respuesta inválida de Claude.')); }
+    });
+    child.stdin.end(prompt);
+  });
+}
+async function consolidarMemoria() {
+  if (memoriaCorriendo || !memoriaPendiente.length) return;
+  // No compite con una conversación en curso: espera a que estés 3 min sin hablar con Visión
+  if (session.pending || Date.now() - session.lastUse < MEMORIA_ESPERA) { memoriaTimer = setTimeout(consolidarMemoria, 60000); return; }
+  memoriaCorriendo = true;
+  const lote = memoriaPendiente.slice(0, 30);
+  try {
+    // Lo muy corto («hola», «gracias», «sí») no se manda a Claude
+    if (lote.some(e => e.user.trim().length >= 25)) {
+      const conversaciones = lote.map(e => `[${e.at}]\nDaniel: ${e.user}\nVisión: ${e.assistant}`).join('\n\n---\n\n');
+      const r = await claudeMemoria(`Hoy es ${new Date().toLocaleString('es', { dateStyle: 'full', timeStyle: 'short', hour12: true })}.\n\nConversaciones:\n\n${conversaciones}`);
+      const json = r.trim().split('\n').reverse().find(l => l.trim().startsWith('{'));
+      const items = (json ? JSON.parse(json).guardado : []).filter(i => i && i.nota && i.que);
+      if (items.length) {
+        ultimaMemoria = { at: Date.now(), items };
+        if (!fs.existsSync(MEMORIA_LOG)) fs.writeFileSync(MEMORIA_LOG, '---\ntags: [vision, memoria]\n---\n\n# Memoria automática\nLo que Visión guardó sola en tu cerebro. Si algo no corresponde, bórralo de la nota indicada.\n');
+        fs.appendFileSync(MEMORIA_LOG, `\n## ${new Date().toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short', hour12: true })}\n` +
+          items.map(i => `- [[${i.nota.replace(/\.md$/, '')}]] — ${i.que}`).join('\n') + '\n');
+        notesChanged();
+        console.log(`Memoria: ${items.length} cosa(s) guardada(s) en el cerebro.`);
+      }
+    }
+    memoriaPendiente = memoriaPendiente.slice(lote.length);
+    guardarPendiente();
+  } catch (e) {
+    console.error('Memoria automática:', e.message);
+    memoriaTimer = setTimeout(consolidarMemoria, 10 * 60000); // se reintenta más tarde
+    return;
+  } finally {
+    memoriaCorriendo = false;
+  }
+  if (memoriaPendiente.length) memoriaTimer = setTimeout(consolidarMemoria, 5000);
+}
+// Lo que quedó pendiente antes de un reinicio se revisa al rato de arrancar
+if (memoriaPendiente.length) memoriaTimer = setTimeout(consolidarMemoria, MEMORIA_ESPERA);
 
 /* ---------- Acciones en el PC: abrir, juegos, música, multimedia, ventiladores ---------- */
 const run = (cmd, args) => spawn(cmd, args, { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
@@ -638,7 +721,9 @@ http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/ping') return res.writeHead(200).end('"ok"');
     if (req.method === 'GET' && req.url === '/status') return res.writeHead(200).end(JSON.stringify(status()));
     if (req.method === 'POST' && req.url === '/log') {
-      logExchange(await readBody(req));
+      const intercambio = await readBody(req);
+      logExchange(intercambio);
+      recordarLuego(intercambio);
       notesChanged();
       return res.writeHead(200).end('"ok"');
     }

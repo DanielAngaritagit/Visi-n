@@ -12,3 +12,4 @@ ventiladores.json
 portadas-cache.json
 portadas/*
 !portadas/LEEME.txt
+memoria-pendiente.json

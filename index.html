@@ -1446,6 +1446,21 @@ function renderToday(note) {
 // En la nube se avisa cuando el PC se conecta o se desconecta (null = todavía no se sabe)
 let pcSeen = null;
 function light(id, cls, val) { $('#' + id).className = 'light ' + cls; $('#' + id.replace('Light', 'Val')).textContent = val; }
+// Memoria automática: cuando el motor guarda algo nuevo en el cerebro, se avisa en la conversación
+// (la primera lectura solo marca lo ya visto, para no repetir avisos al recargar la página)
+let memoriaVista = null;
+function avisarMemoria(m) {
+  if (memoriaVista === null) { memoriaVista = m?.at ?? 0; return; }
+  if (!m || m.at <= memoriaVista) return;
+  memoriaVista = m.at;
+  const lista = m.items.map(i => {
+    const nota = i.nota.replace(/\.md$/, '');
+    const url = vaultPath ? `obsidian://open?path=${encodeURIComponent(vaultPath + '/' + i.nota)}` : '';
+    return `${esc(i.que)} (${url ? `<a href="${esc(url)}">${esc(nota)}</a>` : esc(nota)})`;
+  }).join(' · ');
+  addMsg(`🧠 Anoté en tu cerebro: ${lista}`, 'sys', true);
+}
+
 async function refreshStatus() {
   const gem = cfg.provider === 'none' ? ['', 'apagado'] : !hasGemini() ? ['warn', 'sin clave'] : CLOUD && serverGemini ? ['ok', 'servidor'] : ['ok', 'listo'];
   light('geminiLight', ...gem);
@@ -1467,6 +1482,7 @@ async function refreshStatus() {
     $('#notes').innerHTML = s.vault.recent.map(n =>
       `<li><a href="obsidian://open?path=${encodeURIComponent(s.vault.path + '/' + n.name)}"><span>${esc(n.name)}</span><span>${ago(n.mtime)}</span></a></li>`).join('');
     renderToday(s.today);
+    avisarMemoria(s.memoria);
     if (!games.length) loadGames();
   } catch {
     if (CLOUD && pcSeen === true) addMsg('Tu PC se desconectó. Mientras tanto responde Gemini.', 'sys');
