@@ -189,6 +189,7 @@
   /* Solo hay imagen horizontal (juegos nuevos de la tienda): centrada sobre un fondo difuminado de sí misma */
   .game .art.wide img.fondo { filter: blur(14px) brightness(0.55); transform: scale(1.2); }
   .game .art.wide img.frente { object-fit: contain; }
+  .game .art.wide .nombre-arte { display: none; } /* taparía el fondo difuminado */
   .game .art .nombre-arte { position: absolute; inset: 0; display: grid; place-items: center; padding: 0.75rem; text-align: center;
     font-family: var(--serif); font-size: clamp(1.1rem, 1.6vw, 1.5rem); line-height: 1.1;
     background: linear-gradient(160deg, #2a1640 0%, #12091a 55%, #3a0f1d 100%); }
@@ -1531,24 +1532,24 @@ async function loadGames() {
    sobre un fondo difuminado; si tampoco hay, el nombre. */
 const LAUNCHER_RX = /^(steam|xbox|rockstar games launcher|minecraft launcher|prism launcher|epic games( launcher)?|ea app|ubisoft connect|battle\.net|gog galaxy)$/i;
 const BIBLIO_RX = /^(?:activa |entra en |pon )?(?:el )?modo (juegos?|gamer|gaming|jugar)$|^(hora de jugar|vamos a jugar|a jugar|mis juegos|(abre )?(la |mi )?biblioteca( de juegos)?)$/;
+// Cada tarjeta trae su <img> (el navegador la carga y la recuerda, aunque la biblioteca se vuelva a dibujar).
+// Encima del nombre: si la vertical no existe pasa a la horizontal con fondo difuminado; si tampoco, se quita
+// y queda el nombre.
 function cargarArte(art) {
-  const poner = (url, ancha) => {
-    const img = new Image();
-    img.alt = '';
-    img.onload = () => {
-      if (ancha) {
-        const fondo = img.cloneNode();
-        fondo.className = 'fondo'; img.className = 'frente';
-        art.classList.add('wide');
-        art.prepend(img); art.prepend(fondo);
-      } else art.prepend(img);
-      art.querySelector('.nombre-arte')?.remove();
-    };
-    img.onerror = () => { if (!ancha && art.dataset.banner) poner(art.dataset.banner, true); };
-    img.src = url;
+  const img = art.querySelector('img.portada');
+  if (!img) return;
+  const ancha = () => {
+    art.classList.add('wide');
+    img.className = 'portada frente';
+    const fondo = document.createElement('img');
+    fondo.className = 'fondo'; fondo.alt = ''; fondo.src = art.dataset.banner;
+    art.prepend(fondo);
   };
-  if (art.dataset.cover) poner(art.dataset.cover, false);
-  else if (art.dataset.banner) poner(art.dataset.banner, true);
+  img.onerror = () => {
+    if (!art.classList.contains('wide') && art.dataset.banner && img.src !== art.dataset.banner) { ancha(); img.src = art.dataset.banner; }
+    else { img.remove(); art.querySelector('img.fondo')?.remove(); art.classList.remove('wide'); }
+  };
+  if (!art.dataset.cover && art.dataset.banner) ancha();
 }
 function renderBiblioteca() {
   const q = norm($('#biblioBuscar').value.trim());
@@ -1561,6 +1562,7 @@ function renderBiblioteca() {
   const tarjeta = g => `<button class="game" data-game="${esc(g.id)}" aria-label="Jugar ${esc(g.name)}">
       <div class="art"${g.cover ? ` data-cover="${esc(url(g.cover))}"` : ''}${g.banner ? ` data-banner="${esc(g.banner)}"` : ''}>
         <div class="nombre-arte">${esc(g.name)}</div>
+        ${g.cover || g.banner ? `<img class="portada" alt="" src="${esc(url(g.cover) || g.banner)}">` : ''}
         <i class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></i>
       </div><span>${esc(g.name)}</span></button>`;
   $('#biblioBody').innerHTML =
