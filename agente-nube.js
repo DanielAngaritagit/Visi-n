@@ -10,7 +10,7 @@ const path = require('path');
 // Lo único que se acepta desde la nube (misma lista que en el servidor)
 const ALLOWED = new Set([
   'GET /ping', 'GET /status', 'GET /games', 'GET /rutinas',
-  'POST /launch', 'POST /close', 'POST /rutina', 'POST /play', 'POST /media', 'POST /fans',
+  'POST /launch', 'POST /close', 'POST /rutina', 'POST /sistema', 'POST /play', 'POST /media', 'POST /fans',
   'POST /chat', 'POST /log', 'POST /warm', 'POST /reset', 'POST /restart'
 ]);
 // …y las portadas propias de la biblioteca (solo un nombre de imagen, sin carpetas)

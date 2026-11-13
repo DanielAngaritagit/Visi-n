@@ -49,7 +49,7 @@ const SYSTEM = `Responde como VISIÓN, en español. Empieza con 1 o 2 frases que
   // Lo que llega suele venir dictado: errores de transcripción y comandos que Visión no reconoció
   `Los mensajes suelen venir dictados por voz y pueden traer errores de transcripción: interpreta la intención más ` +
   `probable (p. ej. «Warsaw» = Warzone, «a ver YouTube» = abre YouTube). Visión abre y cierra apps, juegos, sitios y música ` +
-  `por su cuenta («abre X», «cierra X», «pon X»); si te llega una orden así es que no la reconoció: no busques en el cerebro, responde ` +
+  `y controla el PC por su cuenta («abre X», «cierra X», «pon X», «apaga el PC», «sube el brillo», «toma una captura»); si te llega una orden así es que no la reconoció: no busques en el cerebro, responde ` +
   `en una frase qué entendiste y cómo pedirlo. Si el mensaje es corto o ambiguo, pregunta en una sola frase, sin listas.`;
 const BASE_ARGS = [
   '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', MODEL,
@@ -781,6 +781,61 @@ function bibliotecaEnPantalla() {
 iniciarMando();
 process.on('exit', () => mando?.kill());
 
+/* ---------- Control del PC: apagar, reiniciar, suspender, bloquear, brillo, capturas y limpieza ----------
+   Lo que borra algo o puede hacer perder trabajo (apagar o reiniciar ya, vaciar la papelera, borrar los
+   temporales) exige confirmado: true; sin él responde {confirmar} con la pregunta que Visión debe hacerte. La regla
+   está aquí, en el motor, para que ninguna versión de Visión (web, celular, nube) se la pueda saltar. */
+const SISTEMA = {
+  apagar: { pregunta: m => m ? null : '¿Apago el PC ahora? Se cerrará todo lo que tengas abierto.' },
+  reiniciar: { pregunta: () => '¿Reinicio el PC ahora? Se cerrará todo lo que tengas abierto.' },
+  papelera: { pregunta: () => '¿Vacío la papelera de reciclaje? Lo que hay ahí se borrará para siempre.' },
+  temporales: { pregunta: () => '¿Borro los archivos temporales? Es seguro, pero no se pueden recuperar.' },
+  cancelar: {}, suspender: {}, bloquear: {}, brillo: {}, captura: {}
+};
+async function sistema({ accion, minutos, nivel, cambio, confirmado }) {
+  const def = SISTEMA[accion];
+  if (!def) throw new Error('Acción del sistema desconocida.');
+  const pregunta = def.pregunta?.(Number(minutos) || 0);
+  if (pregunta && confirmado !== true) return { confirmar: pregunta };
+  switch (accion) {
+    case 'apagar': {
+      const seg = Math.max(0, Math.min(Number(minutos) || 0, 1440)) * 60;
+      await exitCode('shutdown', ['/s', '/t', String(seg || 5)]);
+      return { dice: seg ? `Apagaré el PC en ${minutos} minuto${minutos == 1 ? '' : 's'}. Di «cancela el apagado» si cambias de idea.` : 'Apagando el PC.' };
+    }
+    case 'reiniciar': await exitCode('shutdown', ['/r', '/t', '5']); return { dice: 'Reiniciando el PC.' };
+    case 'cancelar': return { dice: await exitCode('shutdown', ['/a']) === 0 ? 'Cancelé el apagado.' : 'No había ningún apagado programado.' };
+    case 'suspender':
+      setTimeout(() => run('powershell', ['-NoProfile', '-Command', "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)"]), 1500);
+      return { dice: 'Suspendiendo el PC.' };
+    case 'bloquear': run('rundll32.exe', ['user32.dll,LockWorkStation']); return { dice: 'PC bloqueado.' };
+    case 'brillo': {
+      const actual = Number((await powershell('(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Select-Object -First 1).CurrentBrightness')).trim());
+      if (Number.isNaN(actual)) throw new Error('Esta pantalla no deja cambiar el brillo desde Windows.');
+      const nuevo = Math.max(0, Math.min(100, nivel != null ? Number(nivel) : actual + (Number(cambio) || 0)));
+      await powershell(`(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | Select-Object -First 1) | Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout=1; Brightness=${nuevo}} | Out-Null`);
+      return { dice: `Brillo al ${nuevo} %.` };
+    }
+    case 'captura': {
+      const dir = path.join(os.homedir(), 'Pictures', 'Capturas');
+      const archivo = path.join(dir, `Visión ${new Date().toLocaleString('sv').replace(/:/g, '.')}.png`);
+      await powershell(`New-Item -ItemType Directory -Force '${dir.replace(/'/g, "''")}' | Out-Null; Add-Type -AssemblyName System.Windows.Forms, System.Drawing; ` +
+        `$b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height; ` +
+        `$g = [System.Drawing.Graphics]::FromImage($img); $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $img.Size); $img.Save('${archivo.replace(/'/g, "''")}'); $g.Dispose(); $img.Dispose()`);
+      if (!fs.existsSync(archivo)) throw new Error('No pude guardar la captura.');
+      return { dice: `Listo, guardé la captura en Imágenes, Capturas.`, archivo };
+    }
+    case 'papelera': await powershell('Clear-RecycleBin -Force -ErrorAction SilentlyContinue'); return { dice: 'Vacié la papelera de reciclaje.' };
+    case 'temporales': {
+      const antes = Number((await powershell(`(Get-ChildItem $env:TEMP -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum`)).trim()) || 0;
+      // Lo que esté en uso (incluido lo de Visión) se salta solo
+      await powershell(`Get-ChildItem $env:TEMP -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue`);
+      const despues = Number((await powershell(`(Get-ChildItem $env:TEMP -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum`)).trim()) || 0;
+      return { dice: `Borré los archivos temporales: liberé ${Math.max(0, Math.round((antes - despues) / 1048576))} MB.` };
+    }
+  }
+}
+
 // Rutinas (rutinas.json): una frase hace varias cosas. Acciones: {ventiladores: on|off}, {abrir: enlace,
 // steam://… o vscode://…, en: "chrome"|"brave" opcional}, {app: AppID del menú Inicio}, {carpeta: ruta},
 // {vscode: carpeta}, {esperar: segundos}. Se leen en cada uso: editar el archivo basta.
@@ -900,6 +955,10 @@ http.createServer(async (req, res) => {
       const latido = setInterval(() => res.write(': latido\n\n'), 25000);
       req.on('close', () => { clearInterval(latido); eventosWeb.delete(res); });
       return;
+    }
+    if (req.method === 'POST' && req.url === '/sistema') {
+      // {confirmar: pregunta} si hace falta tu permiso; {dice} si ya lo hizo
+      return res.writeHead(200).end(JSON.stringify(await sistema(await readBody(req))));
     }
     if (req.method === 'GET' && req.url === '/rutinas') {
       return res.writeHead(200).end(JSON.stringify(Object.entries(readRutinas()).map(([nombre, r]) => ({ nombre, frases: r.frases || [] }))));

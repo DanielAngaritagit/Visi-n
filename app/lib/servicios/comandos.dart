@@ -148,6 +148,20 @@ class Comandos {
     }
     final enPc = RegExp(r'\s+en (el |mi )?(pc|computador|computadora|portatil|laptop)$');
 
+    // Confirmación pendiente («¿Vacío la papelera?»): «sí» la hace, «no» la cancela; cualquier otra cosa la olvida
+    final pendiente = _confirmacion;
+    _confirmacion = null;
+    if (pendiente != null && DateTime.now().difference(pendiente.$2).inSeconds < 60) {
+      if (RegExp(r'^(si|claro|confirmo|confirmado|hazlo|dale|adelante|ok|de acuerdo|si hazlo|si por favor)$').hasMatch(s)) {
+        return _sistema({...pendiente.$1, 'confirmado': true});
+      }
+      if (RegExp(r'^(no|cancela|cancelalo|mejor no|no gracias|deja asi|olvidalo)$').hasMatch(s)) return 'Listo, no hice nada.';
+    }
+
+    // Control del PC: apagar, reiniciar, suspender, bloquear, brillo, captura, papelera y temporales
+    final orden = _ordenSistema(s);
+    if (orden != null) return _sistema(orden);
+
     // Temperaturas del PC: «¿qué tan caliente está el PC?», «temperatura»…
     if (RegExp(r'\b(temperatura|que tan caliente|cuanto calor|esta caliente|se esta calentando)\b').hasMatch(s) &&
         !RegExp(r'\b(clima|ciudad|afuera|exterior|hoy en)\b').hasMatch(s)) {
@@ -329,6 +343,39 @@ class Comandos {
       return 'Reiniciando el motor. Vuelvo en unos segundos.';
     }
     return null;
+  }
+
+  // Órdenes del sistema → {accion, …} para el motor (POST /sistema). Lo que borra o hace perder trabajo lo
+  // confirma el motor: responde {confirmar} y Visión pregunta antes de hacerlo (igual que la web).
+  static (Map<String, dynamic>, DateTime)? _confirmacion;
+  static const _pc = r'(?:el |mi |la )?(?:pc|computador|computadora|equipo|portatil|laptop)';
+  static Map<String, dynamic>? _ordenSistema(String s) {
+    var m = RegExp('^(?:apaga|apagar|apagame) $_pc(?: en (\\d+|un|una|media) (minutos?|horas?))?\$').firstMatch(s);
+    if (m != null) {
+      final n = m[1] == null ? 0.0 : (const {'un': 1.0, 'una': 1.0, 'media': 0.5}[m[1]] ?? double.parse(m[1]!));
+      return {'accion': 'apagar', 'minutos': ((m[2] ?? '').startsWith('hora') ? n * 60 : n).round()};
+    }
+    if (RegExp(r'^(cancela|cancelar|anula) (el )?apagado$').hasMatch(s)) return {'accion': 'cancelar'};
+    if (RegExp('^(reinicia|reiniciar) $_pc\$').hasMatch(s)) return {'accion': 'reiniciar'};
+    if (RegExp('^(suspende|suspender|pon a dormir|duerme) $_pc\$').hasMatch(s)) return {'accion': 'suspender'};
+    if (RegExp('^(bloquea|bloquear) ($_pc|(la )?pantalla)\$').hasMatch(s)) return {'accion': 'bloquear'};
+    if (RegExp(r'^(sube|subele|aumenta) (el )?brillo$').hasMatch(s)) return {'accion': 'brillo', 'cambio': 20};
+    if (RegExp(r'^(baja|bajale|disminuye) (el )?brillo$').hasMatch(s)) return {'accion': 'brillo', 'cambio': -20};
+    m = RegExp(r'^(?:pon )?(?:el )?brillo (?:al|a|en) (\d+)(?: por ciento)?$').firstMatch(s);
+    if (m != null) return {'accion': 'brillo', 'nivel': int.parse(m[1]!)};
+    if (RegExp(r'^((toma|haz|tomar|hacer|saca) (una )?captura( de pantalla)?|captura de pantalla)$').hasMatch(s)) return {'accion': 'captura'};
+    if (RegExp(r'^(vacia|vaciar|limpia|borra) (la )?papelera( de reciclaje)?$').hasMatch(s)) return {'accion': 'papelera'};
+    if (RegExp(r'^(borra|limpia|elimina|borrar|limpiar) (los )?(archivos )?temporales$').hasMatch(s)) return {'accion': 'temporales'};
+    return null;
+  }
+
+  static Future<String> _sistema(Map<String, dynamic> datos) async {
+    final r = await Motor.post('/sistema', datos);
+    if (r['confirmar'] != null) {
+      _confirmacion = (datos, DateTime.now());
+      return '${r['confirmar']} Di «sí» para confirmar o «no» para cancelar.';
+    }
+    return '${r['dice']}';
   }
 
   /// «<título> en Netflix/HBO/Disney+/Prime»: en el escritorio se busca en el navegador

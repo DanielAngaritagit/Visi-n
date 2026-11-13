@@ -9,7 +9,7 @@ const db = require('./db');
 // Lo único que la nube puede pedirle al PC (abrir enlaces se hace en el propio dispositivo)
 const ALLOWED = new Set([
   'GET /ping', 'GET /status', 'GET /games', 'GET /rutinas',
-  'POST /launch', 'POST /close', 'POST /rutina', 'POST /play', 'POST /media', 'POST /fans',
+  'POST /launch', 'POST /close', 'POST /rutina', 'POST /sistema', 'POST /play', 'POST /media', 'POST /fans',
   'POST /chat', 'POST /log', 'POST /warm', 'POST /reset', 'POST /restart'
 ]);
 // …y las portadas propias de la biblioteca (solo un nombre de imagen, sin carpetas)
