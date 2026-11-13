@@ -506,6 +506,55 @@ async function musicaParaJugar() {
   BRAVE ? spawn(BRAVE, ['https://music.youtube.com'], { detached: true, stdio: 'ignore' }).unref() : openUrl('https://music.youtube.com');
 }
 
+// Vigilancia de los juegos que abre Visión: cada 20 s revisa si siguen corriendo. Cuando uno se cierra (con
+// Visión, desde el propio juego o con la X) y no queda otro abierto, empieza el enfriamiento (startCooldown).
+// Se reconocen por su carpeta y por el nombre de sus .exe (los que corren como administrador, p. ej. con
+// antitrampas, no muestran su ruta). Si un juego no llega a arrancar en 5 minutos, se deja de vigilar.
+const vigilados = new Map();
+let vigilancia = null;
+async function firmaDe(g) {
+  let dir = g.dir || null;
+  if (!dir && g.app?.includes('!')) {
+    dir = (await powershell(`(Get-AppxPackage -PackageFamilyName '${g.app.split('!')[0].replace(/'/g, "''")}' | Select-Object -First 1).InstallLocation`)).trim() || null;
+  } else if (!dir) {
+    const exe = exePath(g);
+    if (exe && !exe.toLowerCase().startsWith(SYS.toLowerCase())) dir = path.dirname(exe);
+  }
+  if (!dir) return null;
+  const nombres = new Set();
+  const walk = (d, depth) => {
+    try {
+      for (const f of fs.readdirSync(d, { withFileTypes: true })) {
+        if (f.isDirectory() && depth < 2) walk(path.join(d, f.name), depth + 1);
+        // Sin launchers: suelen quedarse abiertos después de cerrar el juego (Rockstar, Ubisoft…)
+        else if (/\.exe$/i.test(f.name) && !/unins|crash|report|install|setup|redist|update|helper|cef|launcher/i.test(f.name)) nombres.add(f.name.slice(0, -4).toLowerCase());
+      }
+    } catch {}
+  };
+  walk(dir, 0);
+  return { dir: dir.toLowerCase().replace(/\\?$/, '\\'), nombres };
+}
+async function vigilar(g) {
+  const firma = await firmaDe(g).catch(() => null);
+  if (!firma) return;
+  vigilados.set(g.id, { ...firma, name: g.name, visto: false, ausente: 0, desde: Date.now() });
+  vigilancia ??= setInterval(() => revisarJuegos().catch(e => console.error('Vigilancia de juegos:', e.message)), 20000);
+}
+async function revisarJuegos() {
+  const procesos = (await powershell("Get-Process | ForEach-Object { $_.ProcessName + '|' + $_.Path }"))
+    .split(/\r?\n/).filter(Boolean).map(l => { const [n, p = ''] = l.split('|'); return { n: n.toLowerCase(), p: p.toLowerCase() }; });
+  for (const [id, v] of vigilados) {
+    if (procesos.some(x => v.nombres.has(x.n) || (x.p && x.p.startsWith(v.dir)))) { v.visto = true; v.ausente = 0; continue; }
+    if (!v.visto) { if (Date.now() - v.desde > 300000) vigilados.delete(id); continue; }
+    if (++v.ausente < 2) continue; // dos revisiones seguidas sin el juego (40 s): se cerró de verdad
+    vigilados.delete(id);
+    console.log(`${v.name} se cerró.`);
+    // (si el motor se reinició no sabe cómo están: en la duda los vuelve a normal, que no hace daño)
+    if (![...vigilados.values()].some(o => o.visto) && fanState?.on !== false) startCooldown();
+  }
+  if (!vigilados.size) { clearInterval(vigilancia); vigilancia = null; }
+}
+
 // Rutinas (rutinas.json): una frase hace varias cosas. Acciones: {ventiladores: on|off}, {abrir: enlace o
 // steam://…}, {app: AppID del menú Inicio}, {carpeta: ruta}. Se leen en cada uso: editar el archivo basta.
 const RUTINAS_FILE = path.join(__dirname, 'rutinas.json');
@@ -594,11 +643,11 @@ http.createServer(async (req, res) => {
         const exe = exePath(g);
         if (!exe) return res.writeHead(400).end(JSON.stringify({ error: `No sé abrir ${g.name} como administrador.` }));
         openAsAdmin(exe);
-        if (g.tipo === 'juego') musicaParaJugar().catch(() => {});
+        if (g.tipo === 'juego') { musicaParaJugar().catch(() => {}); vigilar(g); }
         return res.writeHead(200).end(JSON.stringify({ name: g.name, admin: true, fans: await fansForGame(g) }));
       }
       g.url ? openUrl(g.url) : openApp(g.app);
-      if (g.tipo === 'juego') musicaParaJugar().catch(() => {});
+      if (g.tipo === 'juego') { musicaParaJugar().catch(() => {}); vigilar(g); }
       return res.writeHead(200).end(JSON.stringify({ name: g.name, fans: await fansForGame(g) }));
     }
     if (req.method === 'GET' && req.url === '/rutinas') {
@@ -614,7 +663,8 @@ http.createServer(async (req, res) => {
       const g = (await listGames()).find(g => g.id === String(id));
       if (!g) return res.writeHead(404).end(JSON.stringify({ error: 'Juego no encontrado.' }));
       const r = await closeApp(g);
-      const enfriar = g.tipo === 'juego' && r.cerrados > 0 && !!fanState?.on;
+      const enfriar = g.tipo === 'juego' && r.cerrados > 0 && fanState?.on !== false;
+      if (r.cerrados > 0) vigilados.delete(g.id); // ya se sabe que se cerró: la vigilancia no lo vuelve a contar
       if (enfriar) startCooldown();
       return res.writeHead(200).end(JSON.stringify({ name: g.name, tipo: g.tipo, ...r, fans: !!fanState?.on, ...(enfriar && { enfriar: COOLDOWN_MIN }) }));
     }
