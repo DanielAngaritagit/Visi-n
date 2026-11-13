@@ -15,4 +15,8 @@ class Celular {
   }
 
   static Future<bool> abrir(String paquete) async => await _canal.invokeMethod<bool>('abrir', paquete) ?? false;
+
+  /// Alarma o temporizador en el Reloj del celular (el del Redmi), sin abrirlo: {hora, minuto, texto} o {segundos, texto}
+  static Future<bool> alarma(Map datos) async => await _canal.invokeMethod<bool>('alarma', datos) ?? false;
+  static Future<bool> temporizador(Map datos) async => await _canal.invokeMethod<bool>('temporizador', datos) ?? false;
 }

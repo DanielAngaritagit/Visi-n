@@ -1050,6 +1050,9 @@ function ordenSistema(s) {
   return null;
 }
 let confirmacion = null; // {datos, at}: lo que espera tu «sí»
+// «Recuérdame…», «agrega a mis tareas…», «pon una alarma…», «temporizador de…»
+const RECORDATORIO_RX = /^(recuerdame|recordame|acuerdame|ponme un recordatorio|pon un recordatorio|crea un recordatorio|agrega un recordatorio|agenda|agendame)\b|\b(alarma|despiertame|despertador|temporizador|cuenta regresiva)\b|\b(mis tareas|nueva tarea|una tarea|a tareas)\b/;
+const NUBE = 'https://vision-rs2t.onrender.com'; // la Visión local conecta Google en la nube (allí vive el permiso)
 function sistemaPC(datos) {
   if (!bridgeUp) return needBridge;
   return post('/sistema', datos).then(r => {
@@ -1076,6 +1079,18 @@ function localCommand(t, retry = false) {
     if (/^(no|cancela|cancelalo|mejor no|no gracias|deja asi|olvidalo)$/.test(s)) return 'Listo, no hice nada.';
   }
   confirmacion = null;
+
+  // Recordatorios (Google Calendar), tareas (Google Tasks), alarmas y temporizadores (Reloj del celular)
+  if (/^(conecta|conectar|vincula|vincular) (con )?(google|google calendar|calendar|google tasks|tareas de google|mi calendario)$/.test(s)) {
+    window.open(CLOUD ? '/api/google/conectar' : NUBE + '/api/google/conectar', '_blank');
+    return 'Abrí la página de Google: elige tu cuenta y acepta los permisos de Calendar y Tasks. Si dice «Google no verificó esta app», entra por Avanzado.';
+  }
+  if (RECORDATORIO_RX.test(s)) {
+    const pedir = CLOUD
+      ? fetch('/api/recordatorio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: t }) }).then(r => r.json())
+      : bridgeUp ? post('/recordatorio', { texto: t }) : Promise.resolve({ dice: needBridge });
+    return pedir.then(r => r.dice);
+  }
 
   // Control del PC: apagar, reiniciar, suspender, bloquear, brillo, captura, papelera y temporales
   const orden = ordenSistema(s);
@@ -1688,6 +1703,15 @@ function leerMando() {
     mandoAntes = pad.buttons.map(x => x.pressed);
   }
   requestAnimationFrame(leerMando);
+}
+
+// Vuelta de Google tras «conecta Google» (?google=ok o el error)
+{
+  const g = new URLSearchParams(location.search).get('google');
+  if (g !== null) {
+    window.history.replaceState(null, '', location.pathname);
+    addMsg(g === 'ok' ? '✅ Conecté Google Calendar y Tasks: ya puedo crear recordatorios y tareas.' : 'No pude conectar Google: ' + g, 'sys');
+  }
 }
 
 // Avisos del motor de este PC: mantener X en el control abre (o cierra) la biblioteca

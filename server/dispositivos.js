@@ -64,7 +64,15 @@ async function handleUpgrade(req, socket, head) {
   });
 }
 
+// La nube manda una orden a tus celulares (alarmas y temporizadores del Reloj); devuelve a cuántos llegó
+function alCelular(email, orden) {
+  const msg = JSON.stringify({ type: 'orden', de: { id: 'nube', nombre: 'Visión', tipo: 'web' }, orden });
+  let n = 0;
+  for (const d of devices.values()) if (d.email === email && d.tipo === 'android' && d.ws.readyState === 1) { d.ws.send(msg); n++; }
+  return n;
+}
+
 // Latido para que el proxy de Render no cierre las conexiones inactivas
 setInterval(() => { for (const d of devices.values()) try { d.ws.ping(); } catch {} }, 25000).unref();
 
-module.exports = { handleUpgrade, list };
+module.exports = { handleUpgrade, list, alCelular };

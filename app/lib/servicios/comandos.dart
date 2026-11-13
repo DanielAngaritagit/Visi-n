@@ -158,6 +158,14 @@ class Comandos {
       if (RegExp(r'^(no|cancela|cancelalo|mejor no|no gracias|deja asi|olvidalo)$').hasMatch(s)) return 'Listo, no hice nada.';
     }
 
+    // Recordatorios (Google Calendar), tareas (Google Tasks), alarmas y temporizadores (Reloj del celular)
+    if (_recordatorio.hasMatch(s)) {
+      final r = await Nube.recordatorio(texto);
+      if (r['alarma'] is Map && !await Celular.alarma(r['alarma'])) return 'No pude crear la alarma: tu celular no tiene una app de reloj compatible.';
+      if (r['temporizador'] is Map && !await Celular.temporizador(r['temporizador'])) return 'No pude crear el temporizador en el reloj del celular.';
+      return '${r['dice'] ?? 'Listo.'}';
+    }
+
     // Control del PC: apagar, reiniciar, suspender, bloquear, brillo, captura, papelera y temporales
     final orden = _ordenSistema(s);
     if (orden != null) return _sistema(orden);
@@ -348,6 +356,8 @@ class Comandos {
   // Órdenes del sistema → {accion, …} para el motor (POST /sistema). Lo que borra o hace perder trabajo lo
   // confirma el motor: responde {confirmar} y Visión pregunta antes de hacerlo (igual que la web).
   static (Map<String, dynamic>, DateTime)? _confirmacion;
+  // «Recuérdame…», «agrega a mis tareas…», «pon una alarma…», «temporizador de…» (igual que la web)
+  static final _recordatorio = RegExp(r'^(recuerdame|recordame|acuerdame|ponme un recordatorio|pon un recordatorio|crea un recordatorio|agrega un recordatorio|agenda|agendame)\b|\b(alarma|despiertame|despertador|temporizador|cuenta regresiva)\b|\b(mis tareas|nueva tarea|una tarea|a tareas)\b');
   static const _pc = r'(?:el |mi |la )?(?:pc|computador|computadora|equipo|portatil|laptop)';
   static Map<String, dynamic>? _ordenSistema(String s) {
     var m = RegExp('^(?:apaga|apagar|apagame) $_pc(?: en (\\d+|un|una|media) (minutos?|horas?))?\$').firstMatch(s);

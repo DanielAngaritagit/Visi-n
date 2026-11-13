@@ -43,6 +43,12 @@ CREATE TABLE IF NOT EXISTS pendientes (
   creada    timestamptz NOT NULL DEFAULT now(),
   aplicada  timestamptz
 );
+-- Permiso duradero de Google Calendar y Tasks, cifrado (la clave vive en Render, no aquí)
+CREATE TABLE IF NOT EXISTS google_tokens (
+  email       text PRIMARY KEY,
+  cifrado     text NOT NULL,
+  actualizado timestamptz NOT NULL DEFAULT now()
+);
 `;
 
 // Para diagnosticar una DATABASE_URL mal pegada sin mostrar la contraseña
@@ -57,7 +63,7 @@ function describeUrl(url) {
 }
 
 let pool = null;
-const mem = { sesiones: new Map(), ajustes: new Map(), conversaciones: [], notas: new Map(), pendientes: [] };
+const mem = { sesiones: new Map(), ajustes: new Map(), conversaciones: [], notas: new Map(), pendientes: [], google: new Map() };
 
 async function init() {
   if (!env.DATABASE_URL) {
@@ -217,8 +223,24 @@ async function markApplied(ids) {
   await q('UPDATE pendientes SET aplicada = now() WHERE id = ANY($1)', [ids]);
 }
 
+/* ---------- Permiso de Google Calendar y Tasks (cifrado por google.js) ---------- */
+async function getGoogleToken(email) {
+  if (!pool) return mem.google.get(email) || null;
+  return (await q('SELECT cifrado FROM google_tokens WHERE email = $1', [email])).rows[0]?.cifrado || null;
+}
+async function saveGoogleToken(email, cifrado) {
+  if (!pool) return void mem.google.set(email, cifrado);
+  await q(`INSERT INTO google_tokens (email, cifrado) VALUES ($1, $2)
+           ON CONFLICT (email) DO UPDATE SET cifrado = EXCLUDED.cifrado, actualizado = now()`, [email, cifrado]);
+}
+async function deleteGoogleToken(email) {
+  if (!pool) return void mem.google.delete(email);
+  await q('DELETE FROM google_tokens WHERE email = $1', [email]);
+}
+
 module.exports = {
   init, createSession, sessionEmail, deleteSession, purgeSessions, getSettings, saveSettings, addHistory, getHistory,
   notesManifest, upsertNotes, deleteNotes, brainContext, brainStats, addPending, pendingList, markApplied,
+  getGoogleToken, saveGoogleToken, deleteGoogleToken,
   usingNeon: () => !!pool
 };

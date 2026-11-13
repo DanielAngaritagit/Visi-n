@@ -10,6 +10,7 @@ const auth = require('./auth');
 const agente = require('./agente');
 const dispositivos = require('./dispositivos');
 const servicios = require('./servicios');
+const google = require('./google');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -72,6 +73,17 @@ function tooMany(req) {
   return list.length > 10;
 }
 
+// «Recuérdame…», «agrega a mis tareas…», «pon una alarma…»: Calendar y Tasks desde la nube; alarmas y
+// temporizadores al Reloj del celular (si lo pide el celular, lo pone él mismo)
+async function recordatorio(email, texto, esCelular) {
+  if (typeof texto !== 'string' || !texto.trim()) return { dice: '¿Qué te recuerdo?' };
+  try {
+    return await google.manejar(email, texto.trim().slice(0, 1000), { esCelular, enviarAlCelular: o => dispositivos.alCelular(email, o) });
+  } catch (e) {
+    return { dice: e.message };
+  }
+}
+
 async function api(req, res, pathname) {
   if (req.method !== 'GET' && !sameOrigin(req)) return json(res, 403, { error: 'Origen no permitido.' });
 
@@ -91,8 +103,43 @@ async function api(req, res, pathname) {
     return json(res, 200, { ok: true }, { 'Set-Cookie': await auth.logout(req) });
   }
 
+  // Recordatorios pedidos desde la Visión local del PC: su motor no tiene sesión en la nube y se identifica
+  // con el mismo AGENT_TOKEN del enlace (solo sirve para tu cuenta, ALLOWED_EMAIL)
+  if (pathname === '/api/agente/recordatorio' && req.method === 'POST') {
+    if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
+    const { texto } = await readJson(req, 8 * 1024);
+    return json(res, 200, await recordatorio(env.ALLOWED_EMAIL, texto, false));
+  }
+
   const email = await auth.currentEmail(req);
   if (!email) return json(res, 401, { error: 'Inicia sesión.' });
+
+  // Google Calendar y Tasks: conectar una vez, recordatorios y tareas por voz
+  const base = `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host}`;
+  if (pathname === '/api/google/estado' && req.method === 'GET') {
+    return json(res, 200, { disponible: google.disponible(), conectado: await google.conectado(email) });
+  }
+  if (pathname === '/api/google/conectar' && req.method === 'GET') {
+    if (!google.disponible()) return send(res, 503, 'Falta GOOGLE_CLIENT_SECRET en Render.', { 'Content-Type': 'text/plain; charset=utf-8' });
+    return send(res, 302, '', { Location: google.urlConexion(email, base) });
+  }
+  if (pathname === '/api/google/callback' && req.method === 'GET') {
+    const q = Object.fromEntries(new URL(req.url, base).searchParams);
+    try {
+      await google.callback(q, email, base);
+      return send(res, 302, '', { Location: '/vision/?google=ok' });
+    } catch (e) {
+      return send(res, 302, '', { Location: '/vision/?google=' + encodeURIComponent(e.message) });
+    }
+  }
+  if (pathname === '/api/google/desconectar' && req.method === 'POST') {
+    await google.desconectar(email);
+    return json(res, 200, { ok: true });
+  }
+  if (pathname === '/api/recordatorio' && req.method === 'POST') {
+    const { texto } = await readJson(req, 8 * 1024);
+    return json(res, 200, await recordatorio(email, texto, req.headers['x-vision-dispositivo'] === 'android'));
+  }
 
   if (pathname === '/api/yo' && req.method === 'GET') {
     return json(res, 200, { email, neon: db.usingNeon(), gemini: !!env.GEMINI_API_KEY, pc: agente.status(), cerebro: await db.brainStats() });

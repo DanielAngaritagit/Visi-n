@@ -836,6 +836,22 @@ async function sistema({ accion, minutos, nivel, cambio, confirmado }) {
   }
 }
 
+// Recordatorios desde la Visión local: Calendar y Tasks viven en la nube (allí está el permiso de Google), así
+// que el motor se los pasa identificándose con el token del enlace (nube.json). Render gratis puede tardar en despertar.
+async function recordatorioEnLaNube(texto) {
+  let cfg;
+  try { cfg = JSON.parse(fs.readFileSync(process.env.VISION_NUBE || path.join(process.env.LOCALAPPDATA || os.homedir(), 'Vision', 'nube.json'), 'utf8')); }
+  catch { throw new Error('Este PC no está enlazado con Visión en la nube (falta nube.json).'); }
+  const base = String(cfg.url).replace(/^ws/, 'http').replace(/\/agente$/, '');
+  const r = await fetch(base + '/api/agente/recordatorio', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.token },
+    body: JSON.stringify({ texto }), signal: AbortSignal.timeout(60000)
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'La nube no respondió.');
+  return j;
+}
+
 // Rutinas (rutinas.json): una frase hace varias cosas. Acciones: {ventiladores: on|off}, {abrir: enlace,
 // steam://… o vscode://…, en: "chrome"|"brave" opcional}, {app: AppID del menú Inicio}, {carpeta: ruta},
 // {vscode: carpeta}, {esperar: segundos}. Se leen en cada uso: editar el archivo basta.
@@ -955,6 +971,9 @@ http.createServer(async (req, res) => {
       const latido = setInterval(() => res.write(': latido\n\n'), 25000);
       req.on('close', () => { clearInterval(latido); eventosWeb.delete(res); });
       return;
+    }
+    if (req.method === 'POST' && req.url === '/recordatorio') {
+      return res.writeHead(200).end(JSON.stringify(await recordatorioEnLaNube(String((await readBody(req)).texto || '')).catch(e => ({ dice: e.message }))));
     }
     if (req.method === 'POST' && req.url === '/sistema') {
       // {confirmar: pregunta} si hace falta tu permiso; {dice} si ya lo hizo

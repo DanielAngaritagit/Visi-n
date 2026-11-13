@@ -123,4 +123,4 @@ function forward(res, method, path, body) {
   });
 }
 
-module.exports = { handleUpgrade, forward, sendPending, status: () => (agent ? agentInfo : null) };
+module.exports = { handleUpgrade, forward, sendPending, tokenOk, status: () => (agent ? agentInfo : null) };

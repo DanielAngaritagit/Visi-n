@@ -47,7 +47,18 @@ class Nube {
     return j;
   }
 
-  // «Anota que…», «recuérdame…»
+  /// «Recuérdame…» (Google Calendar), «agrega a mis tareas…» (Google Tasks), «pon una alarma…» / «temporizador…»
+  /// (Reloj del celular). Devuelve {dice} y, si es una alarma o un temporizador para este celular, {alarma}/{temporizador}.
+  static Future<Map<String, dynamic>> recordatorio(String texto) async {
+    if (!Sesion.activa) return {'dice': 'Inicia sesión con Google (menú ⋮) para usar recordatorios y tareas.'};
+    final r = await http
+        .post(Uri.parse('$nubeUrl/api/recordatorio'),
+            headers: {...Sesion.cabeceras, if (Platform.isAndroid) 'X-Vision-Dispositivo': 'android'}, body: jsonEncode({'texto': texto}))
+        .timeout(const Duration(seconds: 60)); // Render gratis puede tardar en despertar
+    return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+  }
+
+  // «Anota que…»
   static final _anotar = RegExp(r'^(?:anota|apunta|guarda|recuerda|recuerdame|apuntame|anotame)\b(?:\s+(?:que|esto|en mi cerebro|lo siguiente)\b)?\s*');
 
   /// Con el PC apagado: «anota que…» queda en espera (el agente lo escribe en tu cerebro al volver) y las

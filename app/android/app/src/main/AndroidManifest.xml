@@ -2,6 +2,8 @@
     <!-- Internet (nube, Claude en tu PC) y micrófono (dictado) -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- Crear alarmas y temporizadores en el Reloj del celular -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
     <application
         android:label="VISIÓN"
         android:name="${applicationName}"
@@ -52,6 +54,13 @@
         <!-- El reconocedor de voz de Google (dictado) -->
         <intent>
             <action android:name="android.speech.RecognitionService"/>
+        </intent>
+        <!-- El Reloj del celular (alarmas y temporizadores) -->
+        <intent>
+            <action android:name="android.intent.action.SET_ALARM"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SET_TIMER"/>
         </intent>
         <!-- Abrir enlaces (YouTube, YouTube Music, sitios) -->
         <intent>

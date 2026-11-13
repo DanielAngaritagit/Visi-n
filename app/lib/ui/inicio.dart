@@ -211,6 +211,11 @@ class _InicioState extends State<Inicio> {
         }
       case 'escuchar':
         _activar();
+      case 'alarma' || 'temporizador': // pedidas desde el PC: van al Reloj de este celular
+        if (_celular) {
+          (orden['accion'] == 'alarma' ? Celular.alarma(orden) : Celular.temporizador(orden))
+              .then((ok) => _sistema(ok ? '⏰ $de puso ${orden['accion'] == 'alarma' ? 'una alarma' : 'un temporizador'} en tu reloj.' : 'No pude usar el reloj del celular.'));
+        }
     }
   }
 
