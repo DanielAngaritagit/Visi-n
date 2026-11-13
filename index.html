@@ -196,11 +196,12 @@
     background: var(--accent-strong); opacity: 0; transform: translateY(6px); transition: 0.2s; box-shadow: 0 4px 14px rgba(216,31,69,0.6); }
   .game .play svg { width: 1.1rem; height: 1.1rem; fill: #fff; stroke: none; margin-left: 2px; }
   .game > span { display: block; margin-top: 0.45rem; font-size: 0.8rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .game:hover .art, .game:focus-visible .art { transform: translateY(-4px) scale(1.03); box-shadow: 0 10px 28px rgba(157,92,255,0.45); }
-  .game:hover .play, .game:focus-visible .play { opacity: 1; transform: none; }
-  .game:hover > span, .game:focus-visible > span { color: var(--text); }
-  .game:focus-visible { outline: none; }
-  .game:focus-visible .art { outline: 2px solid var(--purple); outline-offset: 3px; }
+  /* :focus y no solo :focus-visible: con el control el foco se mueve desde el código y debe verse siempre */
+  .game:hover .art, .game:focus .art { transform: translateY(-4px) scale(1.03); box-shadow: 0 10px 28px rgba(157,92,255,0.45); }
+  .game:hover .play, .game:focus .play { opacity: 1; transform: none; }
+  .game:hover > span, .game:focus > span { color: var(--text); }
+  .game:focus { outline: none; }
+  .game:focus .art { outline: 2px solid var(--purple); outline-offset: 3px; }
   .biblio .vacio { color: var(--muted); }
   @media (hover: none) { .game .play { opacity: 1; transform: none; } } /* en pantallas táctiles el botón siempre se ve */
   @media (prefers-reduced-motion: reduce) { .game .art, .game .play { transition: none; } }
@@ -1573,14 +1574,65 @@ function renderBiblioteca() {
     if (g) handle('abre ' + g.name);
   });
 }
-function openBiblioteca() {
+function openBiblioteca(conMando = false) {
   $('#biblioBuscar').value = '';
   renderBiblioteca();
-  $('#biblio').showModal();
-  if (!MOBILE) $('#biblioBuscar').focus(); // en el celular el teclado taparía la biblioteca
+  if (!$('#biblio').open) $('#biblio').showModal();
+  // Con el control se empieza en la primera portada; con teclado, en el buscador (en el celular, en nada:
+  // el teclado taparía la biblioteca)
+  if (conMando || navigator.getGamepads?.().some(Boolean)) $('#biblioBody .game')?.focus();
+  else if (!MOBILE) $('#biblioBuscar').focus();
+  if (!mandoActivo) requestAnimationFrame(leerMando);
 }
 $('#biblioBuscar').addEventListener('input', renderBiblioteca);
 $('#biblioCerrar').addEventListener('click', () => $('#biblio').close());
+
+// Con el control dentro de la biblioteca: cruceta o stick para moverse, A para jugar, B para cerrar
+let mandoActivo = false, mandoAntes = [], mandoMovido = 0;
+function leerMando() {
+  mandoActivo = $('#biblio').open;
+  if (!mandoActivo) return;
+  const pad = navigator.getGamepads?.().find(Boolean);
+  if (pad) {
+    const b = i => !!pad.buttons[i]?.pressed;
+    const pulsado = i => b(i) && !mandoAntes[i];
+    const cartas = [...document.querySelectorAll('#biblioBody .game')];
+    const i = cartas.indexOf(document.activeElement);
+    // Columnas de la fila: cuántas cartas comparten la altura de la primera
+    const cols = cartas.filter(c => c.offsetTop === cartas[0]?.offsetTop).length || 1;
+    const dx = (b(15) || pad.axes[0] > 0.5) - (b(14) || pad.axes[0] < -0.5);
+    const dy = (b(13) || pad.axes[1] > 0.5) - (b(12) || pad.axes[1] < -0.5);
+    if ((dx || dy) && performance.now() - mandoMovido > 180) {
+      mandoMovido = performance.now();
+      const j = i < 0 ? 0 : Math.max(0, Math.min(cartas.length - 1, i + dx + dy * cols));
+      cartas[j]?.focus();
+      cartas[j]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+    if (pulsado(0) && i >= 0) cartas[i].click();      // A: jugar
+    if (pulsado(1)) $('#biblio').close();             // B: cerrar
+    mandoAntes = pad.buttons.map(x => x.pressed);
+  }
+  requestAnimationFrame(leerMando);
+}
+
+// Avisos del motor de este PC: mantener X en el control abre (o cierra) la biblioteca
+if (!CLOUD) {
+  const alMando = () => {
+    if ($('#biblio').open) return $('#biblio').close();
+    (games.length ? Promise.resolve() : loadGames()).then(() => openBiblioteca(true));
+  };
+  const escuchar = () => {
+    const es = new EventSource(BRIDGE + '/eventos');
+    es.onmessage = e => { if (JSON.parse(e.data).tipo === 'biblioteca') alMando(); };
+    es.onerror = () => { es.close(); setTimeout(escuchar, 10000); }; // el motor se reinició: se reconecta
+  };
+  escuchar();
+  // Abierta por el motor directo en la biblioteca (Visión no estaba abierta)
+  if (location.hash === '#biblioteca') {
+    window.history.replaceState(null, '', location.pathname); // («history» a secas es el historial de la conversación)
+    alMando();
+  }
+}
 
 /* ---------- Ajustes ---------- */
 const dlg = $('#settings');

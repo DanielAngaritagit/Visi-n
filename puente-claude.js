@@ -638,6 +638,79 @@ async function revisarJuegos() {
   if (!vigilados.size) { clearInterval(vigilancia); vigilancia = null; }
 }
 
+/* ---------- Control (8BitDo, Xbox…): mantener X abre la biblioteca ----------
+   Un PowerShell en segundo plano lee el control por XInput 25 veces por segundo (los desconectados, cada 2 s)
+   y avisa «x» al mantener X un segundo, o «juego» si en ese momento hay algo a pantalla completa (en muchos
+   juegos X recarga o interactúa: ahí no se hace nada). Tampoco si hay un juego abierto por Visión. */
+const MANDO_CS = `
+using System; using System.Runtime.InteropServices; using System.Text; using System.Threading;
+public static class Mando {
+  [StructLayout(LayoutKind.Sequential)] public struct STATE { public uint Packet; public ushort Buttons; public byte LT, RT; public short LX, LY, RX, RY; }
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+  [DllImport("xinput1_4.dll")] static extern int XInputGetState(int i, out STATE s);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint f);
+  [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO i);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  static bool PantallaCompleta() {
+    IntPtr h = GetForegroundWindow();
+    if (h == IntPtr.Zero) return false;
+    var c = new StringBuilder(64); GetClassName(h, c, 64);
+    if (c.ToString() == "Progman" || c.ToString() == "WorkerW") return false; // el escritorio
+    RECT r; GetWindowRect(h, out r);
+    var mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(mi); GetMonitorInfo(MonitorFromWindow(h, 2), ref mi);
+    return r.L <= mi.rcMonitor.L && r.T <= mi.rcMonitor.T && r.R >= mi.rcMonitor.R && r.B >= mi.rcMonitor.B;
+  }
+  public static void Run() {
+    var antes = new bool[4]; var avisado = new bool[4]; var conectado = new bool[4]; var desde = new DateTime[4];
+    DateTime proxima = DateTime.MinValue;
+    while (true) {
+      DateTime ahora = DateTime.Now; bool todos = ahora >= proxima; if (todos) proxima = ahora.AddSeconds(2);
+      for (int i = 0; i < 4; i++) {
+        if (!conectado[i] && !todos) continue;
+        STATE s; conectado[i] = XInputGetState(i, out s) == 0;
+        bool x = conectado[i] && (s.Buttons & 0x4000) != 0;
+        if (x && !antes[i]) { desde[i] = ahora; avisado[i] = false; }
+        if (x && !avisado[i] && (ahora - desde[i]).TotalMilliseconds >= 1000) { avisado[i] = true; Console.WriteLine(PantallaCompleta() ? "juego" : "x"); }
+        antes[i] = x;
+      }
+      Thread.Sleep(40);
+    }
+  }
+}`;
+let mando = null;
+const eventosWeb = new Set(); // páginas de Visión abiertas en este PC (EventSource /eventos)
+const avisarWeb = datos => { for (const res of eventosWeb) res.write(`data: ${JSON.stringify(datos)}\n\n`); };
+function iniciarMando() {
+  const script = `Add-Type -TypeDefinition @'\n${MANDO_CS}\n'@\n[Mando]::Run()`;
+  mando = spawn('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true });
+  let buf = '';
+  mando.stdout.on('data', d => {
+    buf += d;
+    let n;
+    while ((n = buf.indexOf('\n')) >= 0) {
+      const linea = buf.slice(0, n).trim(); buf = buf.slice(n + 1);
+      if (linea === 'x' && ![...vigilados.values()].some(v => v.visto)) bibliotecaEnPantalla();
+    }
+  });
+  mando.stderr.on('data', () => {});
+  mando.on('exit', () => { mando = null; setTimeout(iniciarMando, 15000); }); // si se cae, vuelve solo
+}
+// La biblioteca al frente: si Visión está abierta se le avisa y se trae su ventana; si no, se abre ya en la biblioteca
+function bibliotecaEnPantalla() {
+  if (eventosWeb.size) {
+    avisarWeb({ tipo: 'biblioteca' });
+    run('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', "(New-Object -ComObject WScript.Shell).AppActivate('VISIÓN') | Out-Null"]);
+  } else {
+    const chrome = KNOWN_EXES['Google Chrome'].find(f => fs.existsSync(f));
+    chrome ? spawn(chrome, ['--app=http://localhost/vision/#biblioteca'], { detached: true, stdio: 'ignore' }).unref() : openUrl('http://localhost/vision/#biblioteca');
+  }
+}
+iniciarMando();
+process.on('exit', () => mando?.kill());
+
 // Rutinas (rutinas.json): una frase hace varias cosas. Acciones: {ventiladores: on|off}, {abrir: enlace,
 // steam://… o vscode://…, en: "chrome"|"brave" opcional}, {app: AppID del menú Inicio}, {carpeta: ruta},
 // {vscode: carpeta}, {esperar: segundos}. Se leen en cada uso: editar el archivo basta.
@@ -746,6 +819,15 @@ http.createServer(async (req, res) => {
       g.url ? openUrl(g.url) : openApp(g.app);
       if (g.tipo === 'juego') { musicaParaJugar().catch(() => {}); vigilar(g); }
       return res.writeHead(200).end(JSON.stringify({ name: g.name, fans: await fansForGame(g) }));
+    }
+    // Avisos del motor a la web (p. ej. «abre la biblioteca» al mantener X en el control)
+    if (req.method === 'GET' && req.url === '/eventos') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+      res.write(': conectado\n\n');
+      eventosWeb.add(res);
+      const latido = setInterval(() => res.write(': latido\n\n'), 25000);
+      req.on('close', () => { clearInterval(latido); eventosWeb.delete(res); });
+      return;
     }
     if (req.method === 'GET' && req.url === '/rutinas') {
       return res.writeHead(200).end(JSON.stringify(Object.entries(readRutinas()).map(([nombre, r]) => ({ nombre, frases: r.frases || [] }))));
