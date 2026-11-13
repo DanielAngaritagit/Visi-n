@@ -638,9 +638,9 @@ async function revisarJuegos() {
   if (!vigilados.size) { clearInterval(vigilancia); vigilancia = null; }
 }
 
-/* ---------- Control (8BitDo, Xbox…): mantener X abre la biblioteca ----------
+/* ---------- Control (8BitDo, Xbox…): mantener X o el botón Xbox abre la biblioteca ----------
    Un PowerShell en segundo plano lee el control por XInput 25 veces por segundo (los desconectados, cada 2 s)
-   y avisa «x» al mantener X un segundo, o «juego» si en ese momento hay algo a pantalla completa (en muchos
+   y avisa «x» al mantener X o el botón Xbox un segundo, o «juego» si en ese momento hay algo a pantalla completa (en muchos
    juegos X recarga o interactúa: ahí no se hace nada). Tampoco si hay un juego abierto por Visión. */
 const MANDO_CS = `
 using System; using System.Runtime.InteropServices; using System.Text; using System.Threading;
@@ -649,6 +649,13 @@ public static class Mando {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
   [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
   [DllImport("xinput1_4.dll")] static extern int XInputGetState(int i, out STATE s);
+  // La versión ampliada (ordinal 100) también reporta el botón Xbox/Home (0x0400); la normal no
+  [DllImport("xinput1_4.dll", EntryPoint = "#100")] static extern int XInputGetStateEx(int i, out STATE s);
+  static bool conEx = true;
+  static int Leer(int i, out STATE s) {
+    if (conEx) { try { return XInputGetStateEx(i, out s); } catch (EntryPointNotFoundException) { conEx = false; } }
+    return XInputGetState(i, out s);
+  }
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint f);
@@ -670,8 +677,8 @@ public static class Mando {
       DateTime ahora = DateTime.Now; bool todos = ahora >= proxima; if (todos) proxima = ahora.AddSeconds(2);
       for (int i = 0; i < 4; i++) {
         if (!conectado[i] && !todos) continue;
-        STATE s; conectado[i] = XInputGetState(i, out s) == 0;
-        bool x = conectado[i] && (s.Buttons & 0x4000) != 0;
+        STATE s; conectado[i] = Leer(i, out s) == 0;
+        bool x = conectado[i] && (s.Buttons & 0x4400) != 0; // X (0x4000) o el botón Xbox/Home (0x0400)
         if (x && !antes[i]) { desde[i] = ahora; avisado[i] = false; }
         if (x && !avisado[i] && (ahora - desde[i]).TotalMilliseconds >= 1000) { avisado[i] = true; Console.WriteLine(PantallaCompleta() ? "juego" : "x"); }
         antes[i] = x;
