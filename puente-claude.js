@@ -927,6 +927,17 @@ async function youtubeFirst(q) {
   return { id: m[1], title: JSON.parse(`"${m[2]}"`) };
 }
 
+// YouTube a veces no da resultados con listas de artistas («Otra Vez DUKI, Salastkbron y Lucho SSJ»):
+// se reintenta sin comas ni «y», y luego solo con las primeras palabras
+async function youtubeFlexible(q) {
+  const intentos = [q, q.replace(/,|\s(y|&|feat\.?|ft\.?)\s/gi, ' ').replace(/\s+/g, ' ').trim(), q.split(/\s+/).slice(0, 4).join(' ')];
+  let ultimo;
+  for (const intento of [...new Set(intentos)].filter(Boolean)) {
+    try { return await youtubeFirst(intento); } catch (e) { ultimo = e; }
+  }
+  throw ultimo || new Error('No encontré resultados en YouTube.');
+}
+
 // Teclas multimedia de Windows (controlan YouTube, YouTube Music, Spotify…)
 const MEDIA_KEYS = { playpause: 0xB3, next: 0xB0, prev: 0xB1, volup: 0xAF, voldown: 0xAE, mute: 0xAD };
 function mediaKey(key) {
@@ -1007,6 +1018,8 @@ http.createServer(async (req, res) => {
       return;
     }
     if (req.method === 'GET' && req.url === '/sonando') return res.writeHead(200).end(JSON.stringify(await sonandoAhora()));
+    // Buscar una canción desde tu internet de casa (desde la nube YouTube suele bloquear): {id, title}
+    if (req.method === 'POST' && req.url === '/buscar') return res.writeHead(200).end(JSON.stringify(await youtubeFlexible(String((await readBody(req)).q || '').slice(0, 200))));
     // Playlists de YouTube Music en Brave (sin anuncios); solo direcciones de YouTube Music
     if (req.method === 'POST' && req.url === '/musica-abrir') {
       const { url } = await readBody(req);
@@ -1046,7 +1059,7 @@ http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && req.url === '/play') {
       const { q, music } = await readBody(req);
-      const v = await youtubeFirst(String(q || ''));
+      const v = await youtubeFlexible(String(q || ''));
       const url = (music ? 'https://music.youtube.com/watch?v=' : 'https://www.youtube.com/watch?v=') + v.id;
       // La música suena en Brave (sin anuncios); los videos, en el navegador predeterminado
       music && BRAVE ? spawn(BRAVE, [url], { detached: true, stdio: 'ignore' }).unref() : openUrl(url);

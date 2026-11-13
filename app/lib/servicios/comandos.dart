@@ -381,7 +381,15 @@ class Comandos {
     if (d['cancion'] == 'esta') {
       final s = await Motor.sonando();
       if (s == null) return 'No hay nada sonando en tu PC. Dime el nombre de la canción.';
-      d['cancion'] = '${s['titulo']} ${s['artista'] ?? ''}'.trim();
+      // Título y el primer artista: con todos («DUKI, Salastkbron y Lucho SSJ») YouTube a veces no encuentra nada
+      d['cancion'] = '${s['titulo']} ${'${s['artista'] ?? ''}'.split(RegExp(r',|\s(?:y|&|feat\.?|ft\.?)\s', caseSensitive: false)).first}'.trim();
+    }
+    // Con el PC conectado, la canción la busca el PC (desde la nube YouTube suele bloquear la búsqueda)
+    if (d['cancion'] != null) {
+      try {
+        final v = await Motor.post('/buscar', {'q': d['cancion']});
+        if (v['id'] is String) d..['videoId'] = v['id']..['titulo'] = v['title'];
+      } catch (_) {}
     }
     final r = await Nube.musica(d);
     if (r['url'] is String) await _abrir(r['url'] as String); // en el celular: la app de YouTube Music

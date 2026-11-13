@@ -143,29 +143,41 @@ async function buscarPlaylist(email, nombre) {
 // Canción por su nombre: búsqueda oficial de la API (categoría Música; 100 de las 10 000 unidades diarias).
 // Leer la página pública de YouTube desde Render suele fallar (YouTube bloquea servidores): queda de respaldo.
 async function buscarCancion(email, nombre) {
-  try {
-    const j = await google(email, `${YT}/search?part=snippet&type=video&videoCategoryId=10&maxResults=1&q=${encodeURIComponent(nombre)}`);
-    const v = j.items?.[0];
-    if (v) return { id: v.id.videoId, title: v.snippet.title.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"') };
-  } catch (e) {
-    if (/permiso/.test(e.message)) throw e;
+  // Primero en la categoría Música; si no sale nada, en todo YouTube
+  for (const categoria of ['&videoCategoryId=10', '']) {
+    try {
+      const j = await google(email, `${YT}/search?part=snippet&type=video${categoria}&maxResults=1&q=${encodeURIComponent(nombre)}`);
+      const v = j.items?.[0];
+      if (v) return { id: v.id.videoId, title: v.snippet.title.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"') };
+    } catch (e) {
+      if (/permiso/.test(e.message)) throw e;
+      console.error('Búsqueda de YouTube (API):', e.message); // queda en los registros de Render
+      break;
+    }
   }
-  const v = await servicios.youtubeFirst(nombre).catch(() => null);
+  // Respaldo: la página pública, también sin comas ni «y» (con listas de artistas YouTube a veces no encuentra nada)
+  let v = null;
+  for (const q of new Set([nombre, nombre.replace(/,|\s(y|&|feat\.?|ft\.?)\s/gi, ' ').replace(/\s+/g, ' ').trim()])) {
+    v = await servicios.youtubeFirst(q).catch(() => null);
+    if (v) break;
+  }
   if (!v) throw new Error(`No encontré «${nombre}» en YouTube.`);
   return v; // {id, title}
 }
 
-async function musica(email, { accion, cancion, playlist, nombre }) {
+// videoId/titulo: la canción ya encontrada por el PC (busca desde tu internet de casa, sin bloqueos ni cuota)
+async function musica(email, { accion, cancion, playlist, nombre, videoId, titulo }) {
+  const encontrar = () => videoId ? { id: videoId, title: titulo || cancion } : buscarCancion(email, cancion);
   switch (accion) {
     case 'megusta': {
-      const v = await buscarCancion(email, cancion);
+      const v = await encontrar();
       await google(email, `${YT}/videos/rate?id=${v.id}&rating=like`, undefined, 'POST');
       return { dice: `Le di «me gusta» a ${v.title}.` };
     }
     case 'agregar': {
       const p = await buscarPlaylist(email, playlist);
       if (!p) return { dice: `No tienes una playlist llamada «${playlist}». Di «crea una playlist llamada ${playlist}» y la creo.` };
-      const v = await buscarCancion(email, cancion);
+      const v = await encontrar();
       await google(email, `${YT}/playlistItems?part=snippet`, { snippet: { playlistId: p.id, resourceId: { kind: 'youtube#video', videoId: v.id } } });
       return { dice: `Agregué ${v.title} a tu playlist ${p.titulo}.` };
     }

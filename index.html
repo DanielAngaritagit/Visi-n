@@ -1080,7 +1080,13 @@ async function musicaYT(d) {
     if (!bridgeUp) return 'Para usar «esta canción» necesito el motor de tu PC. Dime el nombre de la canción.';
     const s = await fetch(BRIDGE + '/sonando').then(r => r.json()).catch(() => null);
     if (!s) return 'No hay nada sonando en tu PC. Dime el nombre de la canción.';
-    d.cancion = `${s.titulo} ${s.artista}`.trim();
+    // Título y el primer artista: con todos («DUKI, Salastkbron y Lucho SSJ») YouTube a veces no encuentra nada
+    d.cancion = `${s.titulo} ${(s.artista || '').split(/,|\s(?:y|&|feat\.?|ft\.?)\s/i)[0]}`.trim();
+  }
+  // Con el PC conectado, la canción la busca el PC (desde la nube YouTube suele bloquear la búsqueda)
+  if (d.cancion && bridgeUp) {
+    const v = await post('/buscar', { q: d.cancion }).catch(() => null);
+    if (v?.id) { d.videoId = v.id; d.titulo = v.title; }
   }
   const r = CLOUD
     ? await fetch('/api/musica', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) }).then(x => x.json())
