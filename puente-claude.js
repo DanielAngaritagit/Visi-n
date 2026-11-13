@@ -555,8 +555,10 @@ async function revisarJuegos() {
   if (!vigilados.size) { clearInterval(vigilancia); vigilancia = null; }
 }
 
-// Rutinas (rutinas.json): una frase hace varias cosas. Acciones: {ventiladores: on|off}, {abrir: enlace o
-// steam://…}, {app: AppID del menú Inicio}, {carpeta: ruta}. Se leen en cada uso: editar el archivo basta.
+// Rutinas (rutinas.json): una frase hace varias cosas. Acciones: {ventiladores: on|off}, {abrir: enlace,
+// steam://… o vscode://…, en: "chrome"|"brave" opcional}, {app: AppID del menú Inicio}, {carpeta: ruta},
+// {vscode: carpeta}, {esperar: segundos}. Se leen en cada uso: editar el archivo basta.
+const NAVEGADORES = { chrome: () => KNOWN_EXES['Google Chrome'].find(f => fs.existsSync(f)), brave: () => BRAVE };
 const RUTINAS_FILE = path.join(__dirname, 'rutinas.json');
 function readRutinas() {
   try { return JSON.parse(fs.readFileSync(RUTINAS_FILE, 'utf8').replace(/^﻿/, '')); } catch { return {}; }
@@ -566,7 +568,17 @@ async function runRutina(r) {
   for (const a of r.acciones || []) {
     try {
       if (a.ventiladores) { cancelCooldown(); await fans(a.ventiladores); }
-      else if (a.abrir && /^(https|steam):\/\//.test(a.abrir)) openUrl(a.abrir);
+      else if (a.esperar) await new Promise(r => setTimeout(r, Math.min(Number(a.esperar) || 0, 15) * 1000));
+      else if (a.abrir && a.en && /^https:\/\//.test(a.abrir)) {
+        const exe = NAVEGADORES[a.en]?.();
+        exe ? spawn(exe, [a.abrir], { detached: true, stdio: 'ignore' }).unref() : openUrl(a.abrir);
+      }
+      else if (a.abrir && /^(https|steam|vscode):\/\//.test(a.abrir)) openUrl(a.abrir);
+      else if (a.vscode) {
+        const code = KNOWN_EXES['Visual Studio Code'].find(f => fs.existsSync(f));
+        if (!code) throw new Error('No encontré VS Code.');
+        spawn(code, [a.vscode], { detached: true, stdio: 'ignore' }).unref();
+      }
       else if (a.app) openApp(a.app);
       else if (a.carpeta && fs.existsSync(a.carpeta)) run('explorer.exe', [a.carpeta]);
     } catch (e) { fallos.push(e.message); }

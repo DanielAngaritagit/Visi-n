@@ -1,1 +1,18 @@
-{}
+{
+  "clase": {
+    "frases": ["modo clase", "modo estudio", "modo estudiar", "hora de clase", "a clase", "modo netacad"],
+    "dice": "Modo clase: abrí tu curso de Networking Basics en Chrome. ¡A estudiar!",
+    "acciones": [
+      { "abrir": "https://www.netacad.com/es/courses/networking-basics?courseLang=es-XL", "en": "chrome" }
+    ]
+  },
+  "trabajo": {
+    "frases": ["modo trabajo", "modo trabajar", "hora de trabajar", "a trabajar", "modo programar", "modo programacion", "modo codigo"],
+    "dice": "Modo trabajo: VS Code con una sesión nueva de Claude Code.",
+    "acciones": [
+      { "vscode": "C:\\Apache24\\htdocs" },
+      { "esperar": 4 },
+      { "abrir": "vscode://anthropic.claude-code/open" }
+    ]
+  }
+}
