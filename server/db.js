@@ -43,6 +43,12 @@ CREATE TABLE IF NOT EXISTS pendientes (
   creada    timestamptz NOT NULL DEFAULT now(),
   aplicada  timestamptz
 );
+-- Celulares que reciben notificaciones push (token de Firebase Cloud Messaging)
+CREATE TABLE IF NOT EXISTS push_tokens (
+  token  text PRIMARY KEY,
+  email  text NOT NULL,
+  creado timestamptz NOT NULL DEFAULT now()
+);
 -- Permiso duradero de Google Calendar y Tasks, cifrado (la clave vive en Render, no aquí)
 CREATE TABLE IF NOT EXISTS google_tokens (
   email       text PRIMARY KEY,
@@ -63,7 +69,7 @@ function describeUrl(url) {
 }
 
 let pool = null;
-const mem = { sesiones: new Map(), ajustes: new Map(), conversaciones: [], notas: new Map(), pendientes: [], google: new Map() };
+const mem = { sesiones: new Map(), ajustes: new Map(), conversaciones: [], notas: new Map(), pendientes: [], google: new Map(), push: new Map() };
 
 async function init() {
   if (!env.DATABASE_URL) {
@@ -238,7 +244,22 @@ async function deleteGoogleToken(email) {
   await q('DELETE FROM google_tokens WHERE email = $1', [email]);
 }
 
+/* ---------- Celulares para notificaciones push ---------- */
+async function savePushToken(email, token) {
+  if (!pool) return void mem.push.set(token, email);
+  await q(`INSERT INTO push_tokens (token, email) VALUES ($1, $2) ON CONFLICT (token) DO UPDATE SET email = EXCLUDED.email, creado = now()`, [token, email]);
+}
+async function pushTokens(email) {
+  if (!pool) return [...mem.push].filter(([, e]) => e === email).map(([t]) => t);
+  return (await q('SELECT token FROM push_tokens WHERE email = $1', [email])).rows.map(r => r.token);
+}
+async function deletePushToken(token) {
+  if (!pool) return void mem.push.delete(token);
+  await q('DELETE FROM push_tokens WHERE token = $1', [token]);
+}
+
 module.exports = {
+  savePushToken, pushTokens, deletePushToken,
   init, createSession, sessionEmail, deleteSession, purgeSessions, getSettings, saveSettings, addHistory, getHistory,
   notesManifest, upsertNotes, deleteNotes, brainContext, brainStats, addPending, pendingList, markApplied,
   getGoogleToken, saveGoogleToken, deleteGoogleToken,

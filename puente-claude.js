@@ -687,6 +687,7 @@ async function revisarCalor() {
     const texto = `🌡️ El PC se calentó (CPU ${cpu ?? '—'} °C · tarjeta ${gpu ?? '—'} °C): encendí los ventiladores al máximo.`;
     console.log(texto);
     avisarWeb({ tipo: 'aviso', texto });
+    avisoAlCelular('🌡️ El PC se calentó', `CPU ${cpu ?? '—'} °C · tarjeta ${gpu ?? '—'} °C. Encendí los ventiladores al máximo.`);
     return;
   }
   // Se apagan solos solo si los encendió el modo automático, ya se enfrió 2 min y no hay un juego abierto
@@ -842,19 +843,22 @@ async function sistema({ accion, minutos, nivel, cambio, confirmado }) {
 
 // Recordatorios desde la Visión local: Calendar y Tasks viven en la nube (allí está el permiso de Google), así
 // que el motor se los pasa identificándose con el token del enlace (nube.json). Render gratis puede tardar en despertar.
-async function recordatorioEnLaNube(texto) {
+async function alaNube(ruta, datos) {
   let cfg;
   try { cfg = JSON.parse(fs.readFileSync(process.env.VISION_NUBE || path.join(process.env.LOCALAPPDATA || os.homedir(), 'Vision', 'nube.json'), 'utf8')); }
   catch { throw new Error('Este PC no está enlazado con Visión en la nube (falta nube.json).'); }
   const base = String(cfg.url).replace(/^ws/, 'http').replace(/\/agente$/, '');
-  const r = await fetch(base + '/api/agente/recordatorio', {
+  const r = await fetch(base + ruta, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.token },
-    body: JSON.stringify({ texto }), signal: AbortSignal.timeout(60000)
+    body: JSON.stringify(datos), signal: AbortSignal.timeout(60000)
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || 'La nube no respondió.');
   return j;
 }
+const recordatorioEnLaNube = texto => alaNube('/api/agente/recordatorio', { texto });
+// Notificación push al celular (aunque la app esté cerrada); si falla no pasa nada: el aviso ya está en el PC
+const avisoAlCelular = (titulo, texto) => alaNube('/api/agente/aviso', { titulo, texto }).catch(() => {});
 
 // Rutinas (rutinas.json): una frase hace varias cosas. Acciones: {ventiladores: on|off}, {abrir: enlace,
 // steam://… o vscode://…, en: "chrome"|"brave" opcional}, {app: AppID del menú Inicio}, {carpeta: ruta},

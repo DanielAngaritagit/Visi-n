@@ -14,6 +14,7 @@ import '../servicios/comandos.dart';
 import '../servicios/motor.dart';
 import '../servicios/nube.dart';
 import '../servicios/oido.dart';
+import '../servicios/push.dart';
 import '../servicios/sesion.dart';
 import '../servicios/voz.dart';
 import 'orbe.dart';
@@ -61,6 +62,7 @@ class _InicioState extends State<Inicio> {
     Nube.conectar(_celular ? 'android' : 'escritorio');
     if (_celular) {
       Celular.cargarApps();
+      Push.iniciar(_notificacion);
     } else {
       launchAtStartup.isEnabled().then((v) => setState(() => _alArrancar = v));
       try {
@@ -194,6 +196,24 @@ class _InicioState extends State<Inicio> {
     });
   }
 
+  // Notificaciones push: alarmas o temporizadores pedidos desde el PC (al tocarlas se ponen en el Reloj) y
+  // avisos («🌡️ El PC se calentó»). Si llegan con la app abierta, se muestran en la conversación.
+  void _notificacion(Map<String, dynamic> d, bool alAbrir) {
+    final accion = d['accion'];
+    if (accion == 'alarma' || accion == 'temporizador') {
+      final datos = {
+        'texto': d['texto'] ?? 'Visión',
+        if (accion == 'alarma') ...{'hora': int.tryParse('${d['hora']}') ?? 0, 'minuto': int.tryParse('${d['minuto']}') ?? 0},
+        if (accion == 'temporizador') 'segundos': int.tryParse('${d['segundos']}') ?? 60,
+      };
+      (accion == 'alarma' ? Celular.alarma(datos) : Celular.temporizador(datos))
+          .then((ok) => _sistema(ok ? '⏰ ${d['titulo']}: listo en tu reloj.' : 'No pude usar el reloj del celular.'));
+      return;
+    }
+    final titulo = '${d['titulo'] ?? ''}', texto = '${d['texto_aviso'] ?? ''}';
+    if (titulo.isNotEmpty || texto.isNotEmpty) _sistema([titulo, texto].where((x) => x.isNotEmpty).join(' — '));
+  }
+
   // Órdenes que llegan de tus otros dispositivos por la central
   void _orden((Map<String, dynamic>, String) o) {
     final (orden, de) = o;
@@ -292,6 +312,7 @@ class _InicioState extends State<Inicio> {
       await Sesion.iniciar();
       if (!_celular) await _activar();
       Nube.conectar(_celular ? 'android' : 'escritorio');
+      if (_celular) Push.registrar(); // ahora que hay sesión, la nube ya sabe a qué celular avisar
       _revisarMotor();
       _sistema('Sesión iniciada: ${Sesion.email}. Ya estás conectado con tus otros dispositivos.');
       setState(() {});

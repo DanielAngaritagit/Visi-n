@@ -65,3 +65,7 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// Notificaciones push: google-services.json lo copia compilar-android.ps1 desde %LOCALAPPDATA%\Vision
+// (no está en el repositorio). Sin él la app compila igual, solo que sin notificaciones push.
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")

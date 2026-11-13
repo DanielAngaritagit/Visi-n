@@ -47,6 +47,15 @@ class Nube {
     return j;
   }
 
+  /// Token de Firebase de este celular, para que la nube le mande notificaciones push
+  static Future<void> registrarPush(String token) async {
+    if (!Sesion.activa) return;
+    await http
+        .post(Uri.parse('$nubeUrl/api/push/registrar'), headers: Sesion.cabeceras, body: jsonEncode({'token': token}))
+        .timeout(const Duration(seconds: 60))
+        .catchError((_) => http.Response('', 500));
+  }
+
   /// «Recuérdame…» (Google Calendar), «agrega a mis tareas…» (Google Tasks), «pon una alarma…» / «temporizador…»
   /// (Reloj del celular). Devuelve {dice} y, si es una alarma o un temporizador para este celular, {alarma}/{temporizador}.
   static Future<Map<String, dynamic>> recordatorio(String texto) async {

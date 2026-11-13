@@ -281,18 +281,23 @@ async function manejar(email, texto, { enviarAlCelular, esCelular }) {
     await crearTarea(email, { titulo, fecha });
     return { dice: `Agregué «${titulo}» a tus tareas de Google${fecha ? ` para el ${FECHA(fecha)}` : ''}.` };
   }
+  // Alarmas y temporizadores: los pone el celular. Pedidos desde el PC, enviarAlCelular dice cómo llegaron
+  // ('directo': la app estaba abierta y ya quedó; 'push': notificación que se toca para ponerla; 0: no llegó)
+  const resultado = (dice, via) => via === 'directo' ? { dice }
+    : via === 'push' ? { dice: `${dice} Te llegó una notificación al celular: tócala para ponerla en el reloj.` }
+    : { dice: 'No pude llegar a tu celular: abre la app de Visión en el celular (o inicia sesión en ella) y vuelve a pedírmelo.' };
   if (p.tipo === 'alarma' && Number.isInteger(p.hora)) {
     const alarma = { accion: 'alarma', hora: p.hora, minuto: Number.isInteger(p.minuto) ? p.minuto : 0, texto: titulo };
     const dice = `Alarma a las ${HORA(alarma.hora, alarma.minuto)} en el reloj de tu celular.`;
     if (esCelular) return { dice, alarma };
-    return (await enviarAlCelular(alarma)) ? { dice } : { dice: 'Tu celular no está conectado a Visión: abre la app en el celular y vuelve a pedírmelo.' };
+    return resultado(dice, await enviarAlCelular(alarma));
   }
   if (p.tipo === 'temporizador' && p.segundos > 0) {
     const temporizador = { accion: 'temporizador', segundos: Math.min(Math.round(p.segundos), 86400), texto: titulo };
     const min = Math.round(temporizador.segundos / 60);
     const dice = `Temporizador de ${min >= 1 ? `${min} minuto${min === 1 ? '' : 's'}` : `${temporizador.segundos} segundos`} en tu celular.`;
     if (esCelular) return { dice, temporizador };
-    return (await enviarAlCelular(temporizador)) ? { dice } : { dice: 'Tu celular no está conectado a Visión: abre la app en el celular y vuelve a pedírmelo.' };
+    return resultado(dice, await enviarAlCelular(temporizador));
   }
   return { dice: 'No entendí qué recordarte ni cuándo. Prueba «recuérdame mañana a las 8 la clase» o «pon una alarma a las 6».' };
 }

@@ -47,6 +47,8 @@ dependencies:
   intl: ^0.20.3
   speech_to_text: ^7.5.0
   google_sign_in: ^7.2.0
+  firebase_core: ^5.1.0
+  firebase_messaging: ^17.0.1
 
 dev_dependencies:
   flutter_test:

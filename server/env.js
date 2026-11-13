@@ -17,6 +17,8 @@ const env = {
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
   // Secreto del mismo cliente web: solo para conectar Google Calendar y Tasks (recordatorios y tareas)
   GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || '',
+  // Cuenta de servicio de Firebase (el JSON completo): notificaciones push al celular
+  FIREBASE_SERVICE_ACCOUNT: process.env.FIREBASE_SERVICE_ACCOUNT || '',
   // ID del cliente OAuth «App de escritorio» (la app de Windows inicia sesión con él; Android usa el web)
   GOOGLE_DESKTOP_CLIENT_ID: process.env.GOOGLE_DESKTOP_CLIENT_ID || '',
   // Solo este correo puede entrar (en minúsculas)

@@ -46,3 +46,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Configuración de Firebase (la copia compilar-android.ps1 desde %LOCALAPPDATA%\Vision)
+/android/app/google-services.json
