@@ -148,6 +148,18 @@ class Comandos {
     }
     final enPc = RegExp(r'\s+en (el |mi )?(pc|computador|computadora|portatil|laptop)$');
 
+    // Temperaturas del PC: «¿qué tan caliente está el PC?», «temperatura»…
+    if (RegExp(r'\b(temperatura|que tan caliente|cuanto calor|esta caliente|se esta calentando)\b').hasMatch(s) &&
+        !RegExp(r'\b(clima|ciudad|afuera|exterior|hoy en)\b').hasMatch(s)) {
+      final e = await Motor.estado();
+      final t = e?['temps'] as Map?;
+      if (t == null) return e == null ? 'Tu PC no está conectado.' : 'Todavía no tengo la temperatura; pregúntame en unos segundos.';
+      final max = [t['cpu'] ?? 0, t['gpu'] ?? 0].map((x) => (x as num).toInt()).reduce((a, b) => a > b ? a : b);
+      final estado = max >= 85 ? 'Está muy caliente' : max >= 75 ? 'Está caliente, pero en rango' : 'Está fresco';
+      return '$estado: la CPU está a ${t['cpu'] ?? '—'} °C y la tarjeta gráfica a ${t['gpu'] ?? '—'} °C. '
+          'Ventiladores ${e?['fans']?['on'] == true ? 'al máximo' : 'en normal'}.';
+    }
+
     // Rutinas: una frase hace varias cosas en el PC («modo juego»)
     final rutina = rutinas.where((r) => (r['frases'] as List).any((f) => norm('$f') == s)).firstOrNull;
     if (rutina != null) {

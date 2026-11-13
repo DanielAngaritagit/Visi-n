@@ -90,6 +90,7 @@
   .light.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
   .light.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
   .light.off { background: var(--danger); }
+  .light.bad { background: var(--danger); box-shadow: 0 0 8px var(--danger); } /* temperatura alta */
 
   /* Hoy */
   .today h3 { font-size: 0.68rem; letter-spacing: 0.2em; color: var(--accent); margin: 0.8rem 0 0.4rem; font-weight: 500; }
@@ -287,6 +288,7 @@
       <div class="vital"><label>Búsqueda</label><span><i class="light" id="geminiLight"></i>Gemini</span><span class="val" id="geminiVal">—</span></div>
       <div class="vital"><label>Memoria</label><span><i class="light" id="vaultLight"></i>Obsidian</span><span class="val" id="vaultVal">—</span></div>
       <div class="vital"><label>Ventiladores</label><span><i class="light" id="fanLight"></i>Cooler Boost</span><span class="val" id="fanVal">—</span></div>
+      <div class="vital"><label>Temperatura</label><span><i class="light" id="tempLight"></i>CPU · GPU</span><span class="val" id="tempVal">—</span></div>
     </section>
 
     <section class="panel today" aria-label="Hoy">
@@ -1036,6 +1038,18 @@ function localCommand(t, retry = false) {
   if (SITES[s] || (/\ba ver /.test(crudo) && findGame(s))) s = 'abre ' + s;
   const sites = Object.keys(SEARCH).join('|');
 
+  // Temperaturas del PC: «¿qué tan caliente está el PC?», «temperatura», «cómo está la temperatura»…
+  if (/\b(temperatura|que tan caliente|cuanto calor|esta caliente|se esta calentando)\b/.test(s) && !/\b(clima|ciudad|afuera|exterior|hoy en)\b/.test(s)) {
+    if (!bridgeUp) return needBridge;
+    return fetch(BRIDGE + '/status').then(r => r.json()).then(st => {
+      const t = st.temps;
+      if (!t) return 'Todavía no tengo la temperatura; pregúntame en unos segundos.';
+      const max = Math.max(t.cpu || 0, t.gpu || 0);
+      const estado = max >= 85 ? 'Está muy caliente' : max >= 75 ? 'Está caliente, pero en rango' : 'Está fresco';
+      return `${estado}: la CPU está a ${t.cpu ?? '—'} °C y la tarjeta gráfica a ${t.gpu ?? '—'} °C. Ventiladores ${st.fans?.on ? 'al máximo' : 'en normal'}.`;
+    });
+  }
+
   // «Modo juego»: la biblioteca con las portadas de tus juegos
   if (BIBLIO_RX.test(s)) {
     if (games.length) { openBiblioteca(); return 'Tu biblioteca. ¿A qué jugamos?'; }
@@ -1463,6 +1477,17 @@ function avisarMemoria(m) {
   addMsg(`🧠 Anoté en tu cerebro: ${lista}`, 'sys', true);
 }
 
+// Temperaturas del PC (CPU y tarjeta) y estado de Cooler Boost. Luz: morada normal, ámbar ≥ 75 °C, roja ≥ 85 °C
+let ultimasTemps = null;
+function mostrarTemperaturas(s) {
+  ultimasTemps = s.temps;
+  if (s.fans) { showFans(s.fans.on); if (s.fans.on && s.fans.auto) $('#fanVal').textContent = 'máximo · auto'; }
+  if (!s.temps) return;
+  const { cpu, gpu } = s.temps, max = Math.max(cpu || 0, gpu || 0);
+  $('#tempVal').textContent = `${cpu ?? '—'}° · ${gpu ?? '—'}°`;
+  $('#tempLight').className = 'light ' + (max >= 85 ? 'bad' : max >= 75 ? 'warn' : 'ok');
+}
+
 async function refreshStatus() {
   const gem = cfg.provider === 'none' ? ['', 'apagado'] : !hasGemini() ? ['warn', 'sin clave'] : CLOUD && serverGemini ? ['ok', 'servidor'] : ['ok', 'listo'];
   light('geminiLight', ...gem);
@@ -1485,6 +1510,7 @@ async function refreshStatus() {
       `<li><a href="obsidian://open?path=${encodeURIComponent(s.vault.path + '/' + n.name)}"><span>${esc(n.name)}</span><span>${ago(n.mtime)}</span></a></li>`).join('');
     renderToday(s.today);
     avisarMemoria(s.memoria);
+    mostrarTemperaturas(s);
     if (!games.length) loadGames();
   } catch {
     if (CLOUD && pcSeen === true) addMsg('Tu PC se desconectó. Mientras tanto responde Gemini.', 'sys');
@@ -1629,7 +1655,11 @@ if (!CLOUD) {
   };
   const escuchar = () => {
     const es = new EventSource(BRIDGE + '/eventos');
-    es.onmessage = e => { if (JSON.parse(e.data).tipo === 'biblioteca') alMando(); };
+    es.onmessage = e => {
+      const d = JSON.parse(e.data);
+      if (d.tipo === 'biblioteca') alMando();
+      if (d.tipo === 'aviso') { addMsg(d.texto, 'sys'); speak(d.texto.replace(/^\S+\s/, '')); refreshStatus(); } // p. ej. ventiladores por calor
+    };
     es.onerror = () => { es.close(); setTimeout(escuchar, 10000); }; // el motor se reinició: se reconecta
   };
   escuchar();

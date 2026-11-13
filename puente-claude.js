@@ -219,6 +219,7 @@ function status() {
     model: MODEL,
     vault: { path: VAULT, count: notes.count, recent: notes.recent },
     memoria: ultimaMemoria, // lo último que la memoria automática guardó (Visión lo avisa)
+    temps, fans: fanState ? { on: !!fanState.on, auto: autoEncendidos } : null, // temperaturas y Cooler Boost
     today: fs.existsSync(dayFile) ? fs.readFileSync(dayFile, 'utf8') : ''
   };
 }
@@ -640,6 +641,59 @@ async function revisarJuegos() {
   if (!vigilados.size) { clearInterval(vigilancia); vigilancia = null; }
 }
 
+/* ---------- Temperaturas y ventiladores automáticos ----------
+   Cada 10 s: CPU (zona térmica de Windows, sin administrador) y tarjeta NVIDIA (nvidia-smi). Si la CPU pasa
+   de 85 °C o la tarjeta de 80 °C dos lecturas seguidas, Cooler Boost se enciende solo; cuando todo baja de
+   65/60 °C por 2 minutos, vuelve a normal (solo si lo encendió esto y no hay un juego abierto). Si cambias los
+   ventiladores tú, el modo automático se pausa 10 minutos: lo tuyo manda. */
+const TEMP_PS = `
+while ($true) {
+  $c = (Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction SilentlyContinue | Measure-Object -Maximum HighPrecisionTemperature).Maximum
+  $g = try { (& nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader,nounits 2>$null | Select-Object -First 1).Trim() } catch { '' }
+  [Console]::Out.WriteLine("$([math]::Round($c / 10 - 273.15)) $g")
+  Start-Sleep -Seconds 10
+}`;
+const CALOR = { cpu: 85, gpu: 80 }, FRESCO = { cpu: 65, gpu: 60 };
+let temps = null, lecturasCalientes = 0, frescoDesde = 0, autoEncendidos = false, autoPausaHasta = 0, lectorTemps = null;
+function iniciarTemperaturas() {
+  lectorTemps = spawn('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(TEMP_PS, 'utf16le').toString('base64')], { windowsHide: true });
+  let buf = '';
+  lectorTemps.stdout.on('data', d => {
+    buf += d;
+    let n;
+    while ((n = buf.indexOf('\n')) >= 0) {
+      const [cpu, gpu] = buf.slice(0, n).trim().split(' ').map(x => Math.round(Number(x)) || null); buf = buf.slice(n + 1);
+      temps = { cpu, gpu, at: Date.now() };
+      revisarCalor().catch(e => console.error('Ventiladores automáticos:', e.message));
+    }
+  });
+  lectorTemps.stderr.on('data', () => {});
+  lectorTemps.on('exit', () => { lectorTemps = null; setTimeout(iniciarTemperaturas, 15000); });
+}
+async function revisarCalor() {
+  const { cpu, gpu } = temps;
+  const caliente = (cpu ?? 0) >= CALOR.cpu || (gpu ?? 0) >= CALOR.gpu;
+  const fresco = (cpu ?? 0) < FRESCO.cpu && (gpu ?? 0) < FRESCO.gpu;
+  lecturasCalientes = caliente ? lecturasCalientes + 1 : 0;
+  if (Date.now() < autoPausaHasta) return;
+  if (lecturasCalientes >= 2 && !fanState?.on) {
+    cancelCooldown();
+    await fans('on');
+    autoEncendidos = true; frescoDesde = 0;
+    const texto = `🌡️ El PC se calentó (CPU ${cpu ?? '—'} °C · tarjeta ${gpu ?? '—'} °C): encendí los ventiladores al máximo.`;
+    console.log(texto);
+    avisarWeb({ tipo: 'aviso', texto });
+    return;
+  }
+  // Se apagan solos solo si los encendió el modo automático, ya se enfrió 2 min y no hay un juego abierto
+  if (autoEncendidos && fanState?.on && fresco && ![...vigilados.values()].some(v => v.visto)) {
+    frescoDesde ||= Date.now();
+    if (Date.now() - frescoDesde >= 120000) { await fans('off'); autoEncendidos = false; console.log('Ventiladores en normal: el PC ya se enfrió.'); }
+  } else frescoDesde = 0;
+}
+iniciarTemperaturas();
+process.on('exit', () => lectorTemps?.kill());
+
 /* ---------- Control (8BitDo, Xbox…): mantener X o el botón Xbox abre la biblioteca ----------
    Un PowerShell en segundo plano lee el control por XInput 25 veces por segundo (los desconectados, cada 2 s)
    y avisa «x» al mantener X o el botón Xbox un segundo, o «juego» si en ese momento hay algo a pantalla completa (en muchos
@@ -876,7 +930,8 @@ http.createServer(async (req, res) => {
       return res.writeHead(200).end('"ok"');
     }
     if (req.method === 'POST' && req.url === '/fans') {
-      cancelCooldown(); // lo que pidas tú manda sobre el apagado automático
+      cancelCooldown(); // lo que pidas tú manda sobre el apagado automático…
+      autoPausaHasta = Date.now() + 10 * 60000; autoEncendidos = false; // …y sobre el modo por temperatura
       const r = await fans(String((await readBody(req)).mode || 'toggle'));
       return res.writeHead(200).end(JSON.stringify({ on: r.on }));
     }
