@@ -450,7 +450,8 @@ const SYSTEM = `Eres VISIÓN, un asistente personal estilo JARVIS: elegante, lea
   `Respondes siempre en español, en frases cortas aptas para ser leídas en voz alta (sin markdown, sin listas largas). ` +
   `Las horas, siempre en formato de 12 horas (por ejemplo «7:45 p. m.»). Hoy es ${fecha()}. ` +
   // Nunca fingir acciones: crear recordatorios, alarmas, tareas o abrir cosas lo hace Visión, no el modelo
-  `No puedes crear recordatorios, alarmas, temporizadores, eventos ni tareas, ni abrir apps: NUNCA digas que lo hiciste. ` +
+  `No puedes crear recordatorios, alarmas, temporizadores, eventos ni tareas, dar «me gusta», tocar playlists ni abrir apps: ` +
+  `NUNCA digas que lo hiciste ni que lo corregiste. ` +
   `Si te lo piden, di que lo pidan así: «recuérdame en 5 minutos tomar agua», «pon una alarma a las 6» o «agrega a mis tareas…».`;
 const RESEARCHER = `Eres el módulo de investigación de VISIÓN. Busca en Google la información actual y relevante para el último mensaje del usuario ` +
   `y entrega un informe en español con hechos concretos: datos, cifras, fechas, nombres y de dónde salen. ` +
@@ -1061,7 +1062,7 @@ function deOriginal(frag, t) {
   return frag;
 }
 // YouTube / YouTube Music con tu cuenta → {accion, cancion?, playlist?, nombre?}. «esta» = la que suena en el PC
-const ESTA = /^(esta|esto|esta cancion|la cancion|la que suena|lo que suena|la que esta sonando|esta rola|este tema)$/;
+const ESTA = /^(esta|esto|esta rola|este tema|la actual|(esta |la )?cancion( actual| que (esta )?sonando| que suena( ahora)?)?|(la|lo) que (esta )?sonando( ahora)?|(la|lo) que suena( ahora)?)$/;
 function ordenMusica(s, t) {
   let m;
   const cancion = c => ESTA.test(c) ? 'esta' : c;
@@ -1082,9 +1083,11 @@ async function musicaYT(d) {
     if (!s) return 'No hay nada sonando en tu PC. Dime el nombre de la canción.';
     // Título y el primer artista: con todos («DUKI, Salastkbron y Lucho SSJ») YouTube a veces no encuentra nada
     d.cancion = `${s.titulo} ${(s.artista || '').split(/,|\s(?:y|&|feat\.?|ft\.?)\s/i)[0]}`.trim();
+    // Con la pestaña de YouTube Music a la vista, el PC sabe el id exacto de lo que suena: sin buscar
+    if (s.id) Object.assign(d, { videoId: s.id, titulo: s.artista ? `${s.titulo} de ${s.artista}` : s.titulo, exacto: true });
   }
   // Con el PC conectado, la canción la busca el PC (desde la nube YouTube suele bloquear la búsqueda)
-  if (d.cancion && bridgeUp) {
+  if (d.cancion && bridgeUp && !d.exacto) {
     const v = await post('/buscar', { q: d.cancion }).catch(() => null);
     if (v?.id) { d.videoId = v.id; d.titulo = v.title; }
   }

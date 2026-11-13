@@ -168,8 +168,9 @@ async function buscarCancion(email, nombre) {
 }
 
 // videoId/titulo: lo que encontró el PC, solo de respaldo (suele ser el videoclip, no la versión de YouTube Music)
-async function musica(email, { accion, cancion, playlist, nombre, videoId, titulo }) {
-  const encontrar = () => buscarCancion(email, cancion).catch(e => {
+// exacto: videoId es lo que suena ahora en YouTube Music (leído de su pestaña): se usa tal cual, sin buscar
+async function musica(email, { accion, cancion, playlist, nombre, videoId, titulo, exacto }) {
+  const encontrar = () => (exacto && videoId) ? Promise.resolve({ id: videoId, title: titulo || cancion }) : buscarCancion(email, cancion).catch(e => {
     if (videoId && !/permiso/.test(e.message)) return { id: videoId, title: titulo || cancion };
     throw e;
   });

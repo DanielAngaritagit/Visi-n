@@ -874,6 +874,25 @@ $lista = foreach ($s in $mgr.GetSessions()) {
 }
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 ConvertTo-Json @($lista) -Compress`;
+// El identificador EXACTO de lo que suena en YouTube Music: la dirección de su pestaña (watch?v=…), leída de la
+// barra de direcciones del navegador con la accesibilidad de Windows (lo mismo que usa un lector de pantalla).
+// Solo si la pestaña de YouTube Music es la que está a la vista en su ventana.
+const URL_YTM_PS = `
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$p = Get-Process brave, chrome, msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*YouTube Music*' } | Select-Object -First 1
+if (-not $p) { exit }
+$raiz = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+$cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+$barra = $raiz.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+if ($barra) { $barra.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }`;
+async function idYouTubeMusic() {
+  const salida = await new Promise(resolve => {
+    const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(URL_YTM_PS, 'utf16le').toString('base64')], { windowsHide: true });
+    let out = ''; child.stdout.on('data', d => out += d); child.on('close', () => resolve(out)); child.on('error', () => resolve(''));
+  });
+  return /music\.youtube\.com\/watch\?(?:.*&)?v=([\w-]{11})/.exec(salida)?.[1] || null;
+}
+
 async function sonandoAhora() {
   const salida = await new Promise(resolve => {
     const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(SONANDO_PS, 'utf16le').toString('base64')], { windowsHide: true });
@@ -883,7 +902,10 @@ async function sonandoAhora() {
   try { lista = [].concat(JSON.parse(salida.trim() || '[]')).filter(x => x && x.titulo); } catch {}
   const navegador = x => /brave|chrome|msedge|firefox/i.test(x.app);
   const s = lista.find(x => x.sonando && navegador(x)) || lista.find(x => x.sonando) || lista.find(navegador) || lista[0];
-  return s ? { titulo: s.titulo, artista: s.artista || '' } : null;
+  if (!s) return null;
+  // Si suena en el navegador y la pestaña de YouTube Music está a la vista, su id exacto
+  const id = navegador(s) ? await idYouTubeMusic().catch(() => null) : null;
+  return { titulo: s.titulo, artista: s.artista || '', ...(id && { id }) };
 }
 
 // Rutinas (rutinas.json): una frase hace varias cosas. Acciones: {ventiladores: on|off}, {abrir: enlace,

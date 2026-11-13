@@ -94,12 +94,12 @@ async function recordatorio(email, texto, esCelular) {
 }
 
 // YouTube: «dale me gusta a…», «agrega … a mi playlist …», «pon mi playlist …», «crea una playlist…»
-async function musica(email, { accion, cancion, playlist, nombre, videoId, titulo }) {
+async function musica(email, { accion, cancion, playlist, nombre, videoId, titulo, exacto }) {
   const texto = v => (typeof v === 'string' ? v.trim().slice(0, 200) : '');
   // videoId: la canción ya encontrada por tu PC (un id de YouTube tiene 11 caracteres)
   const id = typeof videoId === 'string' && /^[\w-]{11}$/.test(videoId) ? videoId : undefined;
   try {
-    return await google.musica(email, { accion: texto(accion), cancion: texto(cancion), playlist: texto(playlist), nombre: texto(nombre), videoId: id, titulo: texto(titulo) });
+    return await google.musica(email, { accion: texto(accion), cancion: texto(cancion), playlist: texto(playlist), nombre: texto(nombre), videoId: id, titulo: texto(titulo), exacto: exacto === true });
   } catch (e) {
     return { dice: e.message };
   }

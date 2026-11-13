@@ -360,7 +360,7 @@ class Comandos {
   }
 
   // YouTube Music con tu cuenta (igual que la web). «esta canción» = la que suena en tu PC
-  static final _esta = RegExp(r'^(esta|esto|esta cancion|la cancion|la que suena|lo que suena|la que esta sonando|esta rola|este tema)$');
+  static final _esta = RegExp(r'^(esta|esto|esta rola|este tema|la actual|(esta |la )?cancion( actual| que (esta )?sonando| que suena( ahora)?)?|(la|lo) que (esta )?sonando( ahora)?|(la|lo) que suena( ahora)?)$');
   static Map<String, dynamic>? _ordenMusica(String s) {
     String cancion(String c) => _esta.hasMatch(c) ? 'esta' : c;
     if (RegExp(r'^(me gusta esta cancion|dale like|dale me gusta|me encanta esta cancion)$').hasMatch(s)) return {'accion': 'megusta', 'cancion': 'esta'};
@@ -383,9 +383,14 @@ class Comandos {
       if (s == null) return 'No hay nada sonando en tu PC. Dime el nombre de la canción.';
       // Título y el primer artista: con todos («DUKI, Salastkbron y Lucho SSJ») YouTube a veces no encuentra nada
       d['cancion'] = '${s['titulo']} ${'${s['artista'] ?? ''}'.split(RegExp(r',|\s(?:y|&|feat\.?|ft\.?)\s', caseSensitive: false)).first}'.trim();
+      // Con la pestaña de YouTube Music a la vista, el PC sabe el id exacto de lo que suena: sin buscar
+      if (s['id'] is String) {
+        d..['videoId'] = s['id']..['exacto'] = true
+          ..['titulo'] = '${s['artista'] ?? ''}'.isEmpty ? s['titulo'] : '${s['titulo']} de ${s['artista']}';
+      }
     }
     // Con el PC conectado, la canción la busca el PC (desde la nube YouTube suele bloquear la búsqueda)
-    if (d['cancion'] != null) {
+    if (d['cancion'] != null && d['exacto'] != true) {
       try {
         final v = await Motor.post('/buscar', {'q': d['cancion']});
         if (v['id'] is String) d..['videoId'] = v['id']..['titulo'] = v['title'];
