@@ -115,7 +115,10 @@ async function api(req, res, pathname) {
   if (!email) return json(res, 401, { error: 'Inicia sesión.' });
 
   // Google Calendar y Tasks: conectar una vez, recordatorios y tareas por voz
-  const base = `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers.host}`;
+  // Siempre https en la nube (el proxy de Render puede no indicarlo bien); http solo para probar en el PC.
+  // Debe coincidir letra por letra con la URI registrada en el cliente web de Google.
+  const host = String(req.headers.host || '');
+  const base = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) ? `http://${host}` : `https://${host}`;
   if (pathname === '/api/google/estado' && req.method === 'GET') {
     return json(res, 200, { disponible: google.disponible(), conectado: await google.conectado(email) });
   }
