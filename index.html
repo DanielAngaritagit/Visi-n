@@ -1357,9 +1357,11 @@ function localCommand(t, retry = false) {
 const SKILL = /\b(resumen|buenos dias|que hay hoy|plan de hoy|plan del dia|prioridades|metricas|seguidores|vistas|suscriptores|cierra el dia|cerrar el dia|termine por hoy|buenas noches|anota|apunta|recuerda|recuerdame|guarda|guardalo|nota|notas|vault|memoria|agenda|calendario|reunion|evento|cita|correo|correos|inbox|email|gmail|bandeja|que sabes de|que anote|que aprendimos|cerebro|segundo cerebro|pendientes|mis proyectos|proyecto|lecciones|finanzas|cobros|perfil|drive|documento|documentos|google docs|hoja de calculo|hojas de calculo|sheets|excel|presentacion|presentaciones|diapositivas|slides|archivo|archivos)\b/;
 const HEAVY = /\b(analiza|analisis|compara|comparativa|redacta|escribe|elabora|disena|programa|codigo|script|plan|estrategia|informe|ensayo|paso a paso|a fondo|en profundidad|detallad[oa]|en detalle|pros y contras|ventajas y desventajas|optimiza|corrige|depura|investiga|investigacion)\b/;
 let deepMode = false, bridgeUp = false;
+// Preguntas sobre conversaciones anteriores: solo Claude puede buscarlas en Visión/Conversaciones
+const MEMORIA_RX = /\b(de que hablamos|que hablamos|que te dije|que me dijiste|te acuerdas|recuerdas (que|lo|cuando|de)|la (vez|conversacion) (pasada|anterior)|lo que hablamos|ultima conversacion)\b/;
 function route(t) {
   const s = norm(t);
-  if (SKILL.test(s)) return 'motor';
+  if (SKILL.test(s) || MEMORIA_RX.test(s)) return 'motor';
   if (deepMode || t.length > 240 || HEAVY.test(s)) return 'heavy';
   return 'quick';
 }

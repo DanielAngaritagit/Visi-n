@@ -62,6 +62,10 @@ const SYSTEM = `Responde como VISIÓN, en español. Empieza con 1 o 2 frases que
   `Recordatorios, tareas, alarmas y temporizadores los crea Visión cuando Daniel dice «recuérdame…», «agrega a mis tareas…» o ` +
   `«pon una alarma…»; si te llega un pedido así, no lo crees tú ni digas que lo hiciste: dile cómo pedirlo. Nunca afirmes haber ` +
   `hecho algo que no hiciste con tus herramientas. ` +
+  // Memoria de conversaciones anteriores (cada sesión empieza en blanco)
+  `Tus conversaciones anteriores con Daniel están en Visión/Conversaciones/AAAA-MM-DD.md (un archivo por día). Si pregunta ` +
+  `por algo que hablaron antes («¿de qué hablamos ayer?», «¿qué te dije de…?», «¿te acuerdas de…?»), búscalo ahí con ` +
+  `Grep o Read antes de responder, y di de qué día es. ` +
   // Consultas técnicas de fondo: las resuelve el subagente ingeniero-senior (consulta y guarda experiencias en el cerebro)
   `Si Daniel nombra al «ingeniero» (o «ingeniero senior»), o pide analizar, diseñar, revisar o depurar software, arquitectura, ` +
   `bases de datos o ciberseguridad con profundidad, delega en el subagente ingeniero-senior con la herramienta Agent, ` +
@@ -125,7 +129,12 @@ const session = {
       const done = fn => v => { clearTimeout(timer); this.pending = null; fn(v); };
       const timer = setTimeout(() => { this.stop(); this.pending?.reject(new Error('Claude tardó demasiado en responder.')); }, 300000);
       this.pending = { onDelta, hadText: false, resolve: done(resolve), reject: done(reject) };
-      this.proc.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+      // Sesión recién empezada: no recuerda nada; se le pasan las últimas conversaciones para que retome el hilo
+      const recientes = this.count === 1 ? conversacionesRecientes() : '';
+      const texto = recientes
+        ? `[Memoria: tus últimas conversaciones con Daniel, de sesiones anteriores. Úsalas solo si vienen al caso; no las menciones si no.]\n${recientes}\n\n---\n\n${content}`
+        : content;
+      this.proc.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: texto } }) + '\n');
     });
     const p = this.queue.then(run, run);
     this.queue = p.catch(() => {});
@@ -238,6 +247,26 @@ function status() {
     temps, fans: fanState ? { on: !!fanState.on, auto: autoEncendidos } : null, // temperaturas y Cooler Boost
     today: fs.existsSync(dayFile) ? fs.readFileSync(dayFile, 'utf8') : ''
   };
+}
+
+// Memoria entre conversaciones: las últimas `max` charlas (de los últimos 3 días) tal como quedaron en
+// Visión/Conversaciones, recortadas para no gastar de más. Se le dan a Claude al empezar una sesión nueva.
+function conversacionesRecientes(max = 8, limite = 3500) {
+  const corto = (t, n) => (t.length > n ? t.slice(0, n) + '…' : t).replace(/\s+/g, ' ');
+  const turnos = [];
+  try {
+    const archivos = fs.readdirSync(LOGS).filter(f => /^\d{4}-\d{2}-\d{2}\.md$/.test(f)).sort().slice(-3);
+    for (const f of archivos) {
+      for (const bloque of fs.readFileSync(path.join(LOGS, f), 'utf8').split(/\n## /).slice(1)) {
+        const hora = bloque.split('\n')[0].split(' · ')[0];
+        const tu = bloque.match(/\*\*Tú:\*\* ([\s\S]*?)\n\n\*\*Visión:\*\*/)?.[1]?.trim();
+        const vision = bloque.match(/\*\*Visión:\*\* ([\s\S]*)$/)?.[1]?.trim();
+        if (tu && vision) turnos.push(`[${f.slice(0, 10)} ${hora}] Daniel: ${corto(tu, 300)}\nVisión: ${corto(vision, 400)}`);
+      }
+    }
+  } catch { return ''; }
+  const r = turnos.slice(-max).join('\n\n');
+  return r.length > limite ? r.slice(-limite) : r;
 }
 
 // "Si no está en el vault, no pasó": cada intercambio queda registrado
