@@ -83,7 +83,8 @@ async function recordatorio(email, texto, esCelular) {
   const enviarAlCelular = async o => {
     if (dispositivos.alCelular(email, o)) return 'directo';
     const hora = o.accion === 'alarma' ? `${o.hora % 12 || 12}:${String(o.minuto).padStart(2, '0')} ${o.hora < 12 ? 'a. m.' : 'p. m.'}` : '';
-    const titulo = o.accion === 'alarma' ? `⏰ Alarma a las ${hora}` : `⏱️ Temporizador de ${Math.round(o.segundos / 60) || o.segundos + ' s'}${o.segundos >= 60 ? ' min' : ''}`;
+    const duracion = o.segundos >= 60 ? `${Math.round(o.segundos / 60)} min` : `${o.segundos} s`;
+    const titulo = o.accion === 'alarma' ? `⏰ Alarma a las ${hora}` : `⏱️ Temporizador de ${duracion}`;
     return (await push.enviar(email, { titulo, texto: 'Toca para ponerla en el reloj.', datos: o })) ? 'push' : push.motivo();
   };
   try {

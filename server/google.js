@@ -262,7 +262,9 @@ function interpretarLocal(texto) {
 
   // Plazo: «en 5 minutos», «en una hora», «en media hora», «de 10 minutos» (temporizador)
   let segundos = null, m;
-  if ((m = s.match(/\b(?:en|de|por) (media hora|un cuarto de hora|(\d+|[a-z]+)(?: y (media|\d+|[a-z]+))? (segundos?|minutos?|horas?))\b/))) {
+  // (en temporizadores también sin preposición: «temporizador 10 minutos»)
+  const plazo = new RegExp(`\\b(?:en|de|por|para|durante${tipo === 'temporizador' ? '|' : ''}) ?(media hora|un cuarto de hora|(\\d+|[a-z]+)(?: y (media|\\d+|[a-z]+))? (segundos?|minutos?|horas?))\\b`);
+  if ((m = s.match(plazo))) {
     if (m[1] === 'media hora') segundos = 1800;
     else if (m[1] === 'un cuarto de hora') segundos = 900;
     else {
@@ -331,9 +333,13 @@ async function geminiConReintentos(cuerpo) {
     .catch(() => []);
   const modelos = [...new Set([process.env.GEMINI_MODEL || 'gemini-3.8-flash', ...modelosFlash])].slice(0, 4);
   let ultimo = null;
+  // Tope total de 20 s entre todos los intentos: mejor decir «no entendí» que dejarte esperando
+  const limite = Date.now() + 20000;
+  const conTope = p => Promise.race([p, new Promise(res => setTimeout(() => res({ status: 0, data: { error: { message: 'Gemini tardó demasiado.' } } }), Math.max(0, limite - Date.now())))]);
   for (const modelo of modelos) {
     for (let intento = 0; intento < 2; intento++) {
-      const r = await servicios.gemini(modelo, cuerpo).catch(e => ({ status: 0, data: { error: { message: e.message } } }));
+      if (Date.now() >= limite) break;
+      const r = await conTope(servicios.gemini(modelo, cuerpo).catch(e => ({ status: 0, data: { error: { message: e.message } } })));
       if (r.status === 200) return r.data;
       ultimo = r;
       if (![429, 500, 503, 0].includes(r.status)) break; // error que no se arregla reintentando
