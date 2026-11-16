@@ -33,10 +33,16 @@ async function permiso() {
   return acceso.token;
 }
 
+// Por qué no llegó la última notificación (para decírtelo en vez de un «no pude» genérico)
+let ultimoMotivo = '';
+const motivo = () => ultimoMotivo;
+
 // Envía a todos los celulares de la cuenta. datos: solo texto (FCM lo exige así). Devuelve a cuántos llegó.
 async function enviar(email, { titulo, texto, datos = {} }) {
-  if (!disponible()) return 0;
+  ultimoMotivo = '';
+  if (!disponible()) { ultimoMotivo = 'A la nube le falta la llave de Firebase (FIREBASE_SERVICE_ACCOUNT en Render), o no es un JSON válido.'; return 0; }
   const tokens = await db.pushTokens(email);
+  if (!tokens.length) { ultimoMotivo = 'Tu celular no está registrado para notificaciones: abre la app de Visión en el celular, con tu sesión iniciada, y acepta el permiso de notificaciones.'; return 0; }
   let enviados = 0;
   for (const token of tokens) {
     const r = await fetch(`https://fcm.googleapis.com/v1/projects/${cuenta.project_id}/messages:send`, {
@@ -53,10 +59,16 @@ async function enviar(email, { titulo, texto, datos = {} }) {
     if (r?.ok) { enviados++; continue; }
     const j = await r?.json().catch(() => ({}));
     // La app se desinstaló o el token cambió: se borra para no insistir
-    if (r && (r.status === 404 || j?.error?.details?.some?.(d => d.errorCode === 'UNREGISTERED'))) await db.deletePushToken(token);
-    else console.error('Push no enviado:', j?.error?.message || r?.status);
+    if (r && (r.status === 404 || j?.error?.details?.some?.(d => d.errorCode === 'UNREGISTERED'))) {
+      await db.deletePushToken(token);
+      ultimoMotivo = 'El registro de tu celular había caducado (¿reinstalaste la app?): ábrela una vez para que se registre de nuevo.';
+    } else {
+      console.error('Push no enviado:', j?.error?.message || r?.status);
+      ultimoMotivo = 'Firebase no aceptó la notificación: ' + (j?.error?.message || `error ${r?.status ?? 'de conexión'}`);
+    }
   }
+  if (enviados) ultimoMotivo = '';
   return enviados;
 }
 
-module.exports = { disponible, enviar };
+module.exports = { disponible, enviar, motivo };

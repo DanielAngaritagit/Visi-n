@@ -390,9 +390,10 @@ async function manejar(email, texto, { enviarAlCelular, esCelular }) {
   }
   // Alarmas y temporizadores: los pone el celular. Pedidos desde el PC, enviarAlCelular dice cómo llegaron
   // ('directo': la app estaba abierta y ya quedó; 'push': notificación que se toca para ponerla; 0: no llegó)
+  // via: 'directo', 'push' o el motivo por el que no llegó (texto)
   const resultado = (dice, via) => via === 'directo' ? { dice }
     : via === 'push' ? { dice: `${dice} Te llegó una notificación al celular: tócala para ponerla en el reloj.` }
-    : { dice: 'No pude llegar a tu celular: abre la app de Visión en el celular (o inicia sesión en ella) y vuelve a pedírmelo.' };
+    : { dice: `No pude llegar a tu celular. ${via || 'Abre la app de Visión en el celular y vuelve a pedírmelo.'}` };
   if (p.tipo === 'alarma' && Number.isInteger(p.hora)) {
     const alarma = { accion: 'alarma', hora: p.hora, minuto: Number.isInteger(p.minuto) ? p.minuto : 0, texto: titulo };
     const dice = `Alarma a las ${HORA(alarma.hora, alarma.minuto)} en el reloj de tu celular.`;

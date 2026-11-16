@@ -84,7 +84,7 @@ async function recordatorio(email, texto, esCelular) {
     if (dispositivos.alCelular(email, o)) return 'directo';
     const hora = o.accion === 'alarma' ? `${o.hora % 12 || 12}:${String(o.minuto).padStart(2, '0')} ${o.hora < 12 ? 'a. m.' : 'p. m.'}` : '';
     const titulo = o.accion === 'alarma' ? `⏰ Alarma a las ${hora}` : `⏱️ Temporizador de ${Math.round(o.segundos / 60) || o.segundos + ' s'}${o.segundos >= 60 ? ' min' : ''}`;
-    return (await push.enviar(email, { titulo, texto: 'Toca para ponerla en el reloj.', datos: o })) ? 'push' : 0;
+    return (await push.enviar(email, { titulo, texto: 'Toca para ponerla en el reloj.', datos: o })) ? 'push' : push.motivo();
   };
   try {
     return await google.manejar(email, texto.trim().slice(0, 1000), { esCelular, enviarAlCelular });
@@ -152,7 +152,8 @@ async function api(req, res, pathname) {
     if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
     const { titulo, texto } = await readJson(req, 8 * 1024);
     if (typeof titulo !== 'string' || typeof texto !== 'string') return json(res, 400, { error: 'Falta el aviso.' });
-    return json(res, 200, { enviados: await push.enviar(env.ALLOWED_EMAIL, { titulo: titulo.slice(0, 100), texto: texto.slice(0, 500) }) });
+    const enviados = await push.enviar(env.ALLOWED_EMAIL, { titulo: titulo.slice(0, 100), texto: texto.slice(0, 500) });
+    return json(res, 200, { enviados, motivo: push.motivo() });
   }
 
   const email = await auth.currentEmail(req);
@@ -182,6 +183,11 @@ async function api(req, res, pathname) {
   if (pathname === '/api/google/desconectar' && req.method === 'POST') {
     await google.desconectar(email);
     return json(res, 200, { ok: true });
+  }
+  // «Prueba las notificaciones»: manda una de prueba y dice exactamente qué pasó
+  if (pathname === '/api/push/prueba' && req.method === 'POST') {
+    const n = await push.enviar(email, { titulo: '🔔 Prueba de Visión', texto: 'Si ves esto, las notificaciones funcionan.' });
+    return json(res, 200, { dice: n ? `Te mandé una notificación de prueba a ${n === 1 ? 'tu celular' : `${n} celulares`}. ¿Te llegó?` : `No llegó. ${push.motivo()}` });
   }
   // Cada celular registra aquí su token de notificaciones push al iniciar sesión (y cuando Firebase lo cambia)
   if (pathname === '/api/push/registrar' && req.method === 'POST') {

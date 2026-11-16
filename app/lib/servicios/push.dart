@@ -12,30 +12,40 @@ import 'nube.dart';
 class Push {
   static bool _listo = false;
 
-  /// alRecibir(datos, alAbrir): alAbrir = true si la abriste tocando la notificación; false si llegó con la app abierta
-  static Future<void> iniciar(void Function(Map<String, dynamic> datos, bool alAbrir) alRecibir) async {
-    if (!Platform.isAndroid || _listo) return;
+  /// alRecibir(datos, alAbrir): alAbrir = true si la abriste tocando la notificación; false si llegó con la app abierta.
+  /// Devuelve null si quedó todo listo, o qué impide recibir notificaciones (para decírtelo).
+  static Future<String?> iniciar(void Function(Map<String, dynamic> datos, bool alAbrir) alRecibir) async {
+    if (!Platform.isAndroid || _listo) return null;
     try {
       await Firebase.initializeApp();
-    } catch (_) {
-      return; // compilada sin Firebase
+    } catch (e) {
+      return 'Las notificaciones no están activas: Firebase no arrancó ($e).';
     }
     _listo = true;
     final fm = FirebaseMessaging.instance;
-    await fm.requestPermission(); // Android 13+: pide permiso para mostrar notificaciones
+    // Android 13+: pide permiso para mostrar notificaciones
+    final permiso = await fm.requestPermission();
+    if (permiso.authorizationStatus == AuthorizationStatus.denied) {
+      return 'No me diste permiso para mostrar notificaciones: actívalo en Ajustes › Apps › VISIÓN › Notificaciones.';
+    }
     final inicial = await fm.getInitialMessage(); // la app estaba cerrada y se abrió tocando una notificación
     if (inicial != null) alRecibir(_datos(inicial), true);
     FirebaseMessaging.onMessageOpenedApp.listen((m) => alRecibir(_datos(m), true));
     FirebaseMessaging.onMessage.listen((m) => alRecibir(_datos(m), false));
     fm.onTokenRefresh.listen(Nube.registrarPush);
-    await registrar();
+    return registrar();
   }
 
-  /// Vuelve a registrar el token (p. ej. justo después de iniciar sesión)
-  static Future<void> registrar() async {
-    if (!_listo) return;
-    final token = await FirebaseMessaging.instance.getToken();
-    if (token != null) await Nube.registrarPush(token);
+  /// Registra el token en la nube (al abrir y justo después de iniciar sesión). null si quedó registrado.
+  static Future<String?> registrar() async {
+    if (!_listo) return null;
+    try {
+      final token = await FirebaseMessaging.instance.getToken();
+      if (token == null) return 'Firebase no entregó el registro de este celular para notificaciones.';
+      return await Nube.registrarPush(token);
+    } catch (e) {
+      return 'No pude registrar este celular para notificaciones: $e';
+    }
   }
 
   static Map<String, dynamic> _datos(RemoteMessage m) =>

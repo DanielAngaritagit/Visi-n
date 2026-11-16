@@ -1160,11 +1160,18 @@ function localCommand(t, retry = false) {
     window.open(CLOUD ? '/api/google/conectar' : NUBE + '/api/google/conectar', '_blank');
     return 'Abrí la página de Google: elige tu cuenta y acepta los permisos de Calendar y Tasks. Si dice «Google no verificó esta app», entra por Avanzado.';
   }
+  // «Prueba las notificaciones»: manda una notificación de prueba al celular y dice exactamente qué pasó
+  if (/^(prueba|probar|proba) (las )?notificaciones( del celular| push)?$/.test(s)) {
+    return CLOUD
+      ? fetch('/api/push/prueba', { method: 'POST' }).then(r => r.json()).then(r => r.dice)
+      : bridgeUp ? post('/push-prueba', {}).then(r => r.dice) : needBridge;
+  }
   if (RECORDATORIO_RX.test(s) && !PREGUNTA_RX.test(s)) {
+    // (Render gratis puede estar dormido: si tarda más de 70 s se avisa en vez de quedarse sin respuesta)
     const pedir = CLOUD
-      ? fetch('/api/recordatorio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: t }) }).then(r => r.json())
+      ? fetch('/api/recordatorio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: t }), signal: AbortSignal.timeout(70000) }).then(r => r.json())
       : bridgeUp ? post('/recordatorio', { texto: t }) : Promise.resolve({ dice: needBridge });
-    return pedir.then(r => r.dice);
+    return pedir.then(r => r.dice, () => 'La nube tardó demasiado en responder (estaba despertando). Vuelve a pedírmelo.');
   }
 
   // YouTube Music con tu cuenta y tus contactos de Google

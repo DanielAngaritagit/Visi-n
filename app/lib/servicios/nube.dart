@@ -57,12 +57,18 @@ class Nube {
   }
 
   /// Token de Firebase de este celular, para que la nube le mande notificaciones push
-  static Future<void> registrarPush(String token) async {
-    if (!Sesion.activa) return;
-    await http
-        .post(Uri.parse('$nubeUrl/api/push/registrar'), headers: Sesion.cabeceras, body: jsonEncode({'token': token}))
-        .timeout(const Duration(seconds: 60))
-        .catchError((_) => http.Response('', 500));
+  /// null si quedó registrado; si no, el motivo (sin sesión no se registra: se hace al iniciarla)
+  static Future<String?> registrarPush(String token) async {
+    if (!Sesion.activa) return null;
+    try {
+      final r = await http
+          .post(Uri.parse('$nubeUrl/api/push/registrar'), headers: Sesion.cabeceras, body: jsonEncode({'token': token}))
+          .timeout(const Duration(seconds: 60));
+      if (r.statusCode == 200) return null;
+      return 'La nube no registró este celular para notificaciones (error ${r.statusCode}).';
+    } catch (e) {
+      return 'No pude registrar este celular para notificaciones: $e';
+    }
   }
 
   /// «Recuérdame…» (Google Calendar), «agrega a mis tareas…» (Google Tasks), «pon una alarma…» / «temporizador…»

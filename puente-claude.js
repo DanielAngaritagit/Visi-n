@@ -1100,6 +1100,11 @@ http.createServer(async (req, res) => {
       const datos = await readBody(req);
       return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente' + req.url, datos).catch(e => ({ dice: e.message }))));
     }
+    // «Prueba las notificaciones» desde la Visión local
+    if (req.method === 'POST' && req.url === '/push-prueba') {
+      const r = await alaNube('/api/agente/aviso', { titulo: '🔔 Prueba de Visión', texto: 'Si ves esto, las notificaciones funcionan.' }).catch(e => ({ enviados: 0, motivo: e.message }));
+      return res.writeHead(200).end(JSON.stringify({ dice: r.enviados ? 'Te mandé una notificación de prueba al celular. ¿Te llegó?' : `No llegó. ${r.motivo}` }));
+    }
     if (req.method === 'POST' && req.url === '/recordatorio') {
       return res.writeHead(200).end(JSON.stringify(await recordatorioEnLaNube(String((await readBody(req)).texto || '')).catch(e => ({ dice: e.message }))));
     }

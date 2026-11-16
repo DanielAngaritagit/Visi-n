@@ -67,7 +67,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     Nube.conectar(_celular ? 'android' : 'escritorio');
     if (_celular) {
       Celular.cargarApps();
-      Push.iniciar(_notificacion);
+      Push.iniciar(_notificacion).then((problema) { if (problema != null && mounted) _sistema('🔔 $problema'); });
     } else {
       launchAtStartup.isEnabled().then((v) => setState(() => _alArrancar = v));
       try {
@@ -318,7 +318,8 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       await Sesion.iniciar();
       if (!_celular) await _activar();
       Nube.conectar(_celular ? 'android' : 'escritorio');
-      if (_celular) Push.registrar(); // ahora que hay sesión, la nube ya sabe a qué celular avisar
+      // Ahora que hay sesión, la nube ya sabe a qué celular avisar
+      if (_celular) Push.registrar().then((problema) { if (problema != null && mounted) _sistema('🔔 $problema'); });
       _revisarMotor();
       _sistema('Sesión iniciada: ${Sesion.email}. Ya estás conectado con tus otros dispositivos.');
       setState(() {});
