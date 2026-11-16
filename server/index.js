@@ -173,8 +173,8 @@ async function api(req, res, pathname) {
   if (pathname === '/api/google/callback' && req.method === 'GET') {
     const q = Object.fromEntries(new URL(req.url, base).searchParams);
     try {
-      await google.callback(q, email, base);
-      return send(res, 302, '', { Location: '/vision/?google=ok' });
+      const aviso = await google.callback(q, email, base); // null o «faltó marcar…»
+      return send(res, 302, '', { Location: '/vision/?google=' + encodeURIComponent(aviso || 'ok') });
     } catch (e) {
       return send(res, 302, '', { Location: '/vision/?google=' + encodeURIComponent(e.message) });
     }

@@ -889,18 +889,23 @@ ConvertTo-Json @($lista) -Compress`;
 // El identificador EXACTO de lo que suena en YouTube Music: la dirección de su pestaña (watch?v=…), leída de la
 // barra de direcciones del navegador con la accesibilidad de Windows (lo mismo que usa un lector de pantalla).
 // Solo si la pestaña de YouTube Music es la que está a la vista en su ventana.
+// Recorre TODAS las ventanas de primer nivel (Get-Process solo muestra una por programa, y Brave puede tener varias)
 const URL_YTM_PS = `
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$p = Get-Process brave, chrome, msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*YouTube Music*' } | Select-Object -First 1
-if (-not $p) { exit }
-$raiz = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
-$cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
-$barra = $raiz.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
-if ($barra) { $barra.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }`;
+$A = [System.Windows.Automation.AutomationElement]
+$ventanas = $A::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+$cond = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+foreach ($v in $ventanas) {
+  if ($v.Current.Name -notlike '*YouTube Music*' -or $v.Current.Name -notmatch 'Brave|Chrome|Edge') { continue }
+  $barra = $v.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+  if ($barra) { $barra.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value; break }
+}`;
 async function idYouTubeMusic() {
   const salida = await new Promise(resolve => {
     const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(URL_YTM_PS, 'utf16le').toString('base64')], { windowsHide: true });
-    let out = ''; child.stdout.on('data', d => out += d); child.on('close', () => resolve(out)); child.on('error', () => resolve(''));
+    const limite = setTimeout(() => child.kill(), 6000); // la accesibilidad de Windows a veces se cuelga
+    let out = ''; child.stdout.on('data', d => out += d);
+    child.on('close', () => { clearTimeout(limite); resolve(out); }); child.on('error', () => { clearTimeout(limite); resolve(''); });
   });
   return /music\.youtube\.com\/watch\?(?:.*&)?v=([\w-]{11})/.exec(salida)?.[1] || null;
 }

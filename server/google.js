@@ -59,6 +59,11 @@ async function callback({ code, state, error }, email, base) {
   if (faltan.length) throw new Error('Faltó marcar el permiso de ' + faltan.join(' y ') + '.');
   await db.saveGoogleToken(email, cifrar(t.refresh_token));
   accesos.set(email, { token: t.access_token, expira: Date.now() + (t.expires_in - 60) * 1000 });
+  // Google muestra casillas por permiso: si quedó alguna sin marcar, lo demás funciona, pero se avisa
+  const opcionales = { youtube: 'YouTube («me gusta» y playlists)', 'contacts.readonly': 'Contactos' };
+  const sinMarcar = Object.entries(opcionales).filter(([s]) => !String(t.scope).split(' ').some(x => x.endsWith('/' + s))).map(([, n]) => n);
+  if (sinMarcar.length) return `Conecté Calendar y Tasks, pero no marcaste: ${sinMarcar.join(' y ')}. Di «conecta Google» otra vez y marca todas las casillas.`;
+  return null;
 }
 
 const conectado = async email => disponible() && !!(await db.getGoogleToken(email));

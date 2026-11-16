@@ -1801,7 +1801,8 @@ function leerMando() {
   const g = new URLSearchParams(location.search).get('google');
   if (g !== null) {
     window.history.replaceState(null, '', location.pathname);
-    addMsg(g === 'ok' ? '✅ Conecté Google Calendar y Tasks: ya puedo crear recordatorios y tareas.' : 'No pude conectar Google: ' + g, 'sys');
+    addMsg(g === 'ok' ? '✅ Conecté tu cuenta de Google: Calendar, Tasks, YouTube y Contactos.'
+      : g.startsWith('Conecté') ? '⚠️ ' + g : 'No pude conectar Google: ' + g, 'sys');
   }
 }
 
