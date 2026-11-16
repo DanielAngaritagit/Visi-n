@@ -153,7 +153,7 @@ async function api(req, res, pathname) {
   // Resumen del día de las 7 a. m.: GitHub Actions despierta a Render y llega como notificación al celular.
   // CRON_TOKEN solo sirve para esto (aunque se filtrara, no da acceso a nada más)
   if (pathname === '/api/cron/resumen' && req.method === 'POST') {
-    const dado = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer /, ''));
+    const dado = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer /, '').trim());
     const esperado = Buffer.from(env.CRON_TOKEN);
     if (env.CRON_TOKEN.length < 32 || dado.length !== esperado.length || !crypto.timingSafeEqual(dado, esperado)) return json(res, 401, { error: 'Token no válido.' });
     const r = await resumen.armar(env.ALLOWED_EMAIL);

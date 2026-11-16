@@ -20,7 +20,7 @@ const env = {
   // Cuenta de servicio de Firebase (el JSON completo): notificaciones push al celular
   FIREBASE_SERVICE_ACCOUNT: process.env.FIREBASE_SERVICE_ACCOUNT || '',
   // Clave del aviso diario de GitHub Actions (resumen de las 7 a. m.): solo sirve para eso
-  CRON_TOKEN: process.env.CRON_TOKEN || '',
+  CRON_TOKEN: (process.env.CRON_TOKEN || '').trim(), // (sin espacios ni saltos de línea que se cuelen al pegarla)
   // ID del cliente OAuth «App de escritorio» (la app de Windows inicia sesión con él; Android usa el web)
   GOOGLE_DESKTOP_CLIENT_ID: process.env.GOOGLE_DESKTOP_CLIENT_ID || '',
   // Solo este correo puede entrar (en minúsculas)
