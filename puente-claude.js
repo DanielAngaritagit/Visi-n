@@ -6,10 +6,16 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+// Subagentes en primer plano: si corren en segundo plano, Claude emite un "result" antes de que terminen
+// y la respuesta real llegaría después, mezclada con la siguiente pregunta. Lo heredan todos los `claude` que se lanzan.
+process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = '1';
+
 const PORT = Number(process.env.VISION_PORT) || 8765;
 const MODEL = process.env.VISION_MODEL || 'sonnet';
-// Solo el HUD servido desde este equipo puede usar el puente
-const ALLOWED = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+// Solo Visión servida por el Apache de este PC (puerto 80) puede usar el puente. Antes valía cualquier puerto de
+// localhost: una página de otro servidor local (p. ej. uno de desarrollo en :3000) podía darle órdenes al motor.
+// (La app de escritorio y el agente de la nube también se presentan como http://localhost.)
+const ALLOWED = /^http:\/\/(localhost|127\.0\.0\.1)(:80)?$/;
 
 const DOCS = [path.join(os.homedir(), 'OneDrive', 'Documentos'), path.join(os.homedir(), 'Documents')].find(fs.existsSync) || os.homedir();
 const VAULT = process.env.VISION_VAULT || path.join(DOCS, 'SegundoCerebro');
@@ -18,9 +24,10 @@ for (const d of ['Diario', 'Visión/Conversaciones', 'Visión/Entregables']) fs.
 
 // Claude Code trabaja dentro del vault: lee/escribe notas, usa las skills, Gmail y Calendar.
 // Lo que no esté en esta lista queda bloqueado (no hay quien apruebe permisos en modo -p).
-const TOOLS = 'Read,Write,Edit,Glob,Grep,Skill,WebSearch';
+// Agent: solo para delegar en el subagente ingeniero-senior (~/.claude/agents/ingeniero-senior.md); otros quedan bloqueados.
+const TOOLS = 'Read,Write,Edit,Glob,Grep,Skill,WebSearch,Agent';
 const ALLOWED_TOOLS = [
-  'Read', 'Glob', 'Grep', 'Skill', 'WebSearch', 'Edit(./**)', 'Write(./**)',
+  'Read', 'Glob', 'Grep', 'Skill', 'WebSearch', 'Edit(./**)', 'Write(./**)', 'Agent(ingeniero-senior)',
   'mcp__claude_ai_Gmail__search_threads', 'mcp__claude_ai_Gmail__get_thread', 'mcp__claude_ai_Gmail__get_message',
   'mcp__claude_ai_Gmail__list_labels', 'mcp__claude_ai_Gmail__create_draft',
   'mcp__claude_ai_Google_Calendar__list_events', 'mcp__claude_ai_Google_Calendar__search_events',
@@ -54,7 +61,12 @@ const SYSTEM = `Responde como VISIÓN, en español. Empieza con 1 o 2 frases que
   // Los recordatorios, tareas y alarmas los crea Visión (Calendar, Tasks y el Reloj del celular), no tú
   `Recordatorios, tareas, alarmas y temporizadores los crea Visión cuando Daniel dice «recuérdame…», «agrega a mis tareas…» o ` +
   `«pon una alarma…»; si te llega un pedido así, no lo crees tú ni digas que lo hiciste: dile cómo pedirlo. Nunca afirmes haber ` +
-  `hecho algo que no hiciste con tus herramientas.`;
+  `hecho algo que no hiciste con tus herramientas. ` +
+  // Consultas técnicas de fondo: las resuelve el subagente ingeniero-senior (consulta y guarda experiencias en el cerebro)
+  `Si Daniel nombra al «ingeniero» (o «ingeniero senior»), o pide analizar, diseñar, revisar o depurar software, arquitectura, ` +
+  `bases de datos o ciberseguridad con profundidad, delega en el subagente ingeniero-senior con la herramienta Agent, ` +
+  `pasándole todo el contexto. Luego resume su respuesta con tu estilo (1–2 frases para la voz y después el detalle) y ` +
+  `conserva su línea «Memoria:». Para charla o preguntas técnicas rápidas, responde tú sin delegar.`;
 const BASE_ARGS = [
   '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', MODEL,
   '--append-system-prompt', SYSTEM,

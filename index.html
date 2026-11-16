@@ -1939,9 +1939,15 @@ cloudReady.then(refreshStatus).then(() => {
   if (!bridgeUp && cfg.provider === 'team') addMsg(needBridge + (CLOUD ? ' Mientras tanto responde Gemini con la copia de tu cerebro.' : ''), 'sys', false, true);
   if (cfg.provider !== 'none' && !hasGemini()) addMsg('Pega tu clave gratuita de Gemini en Ajustes ⚙ para las búsquedas rápidas.', 'sys', false, true);
   if (cfg.handsfree) startListening(false);
-  // Atajos de la app (clic derecho en el ícono de la barra de tareas): ?cmd=Resumen
+  // Atajos de la app (clic derecho en el ícono de la barra de tareas): ?cmd=Resumen. Solo los del manifest:
+  // cualquier página o enlace puede abrir esta dirección, y con una orden libre podría apagar el PC, cerrar
+  // programas, escribir en el cerebro o darle instrucciones a Claude.
+  const ATAJOS = ['Resumen', 'Plan de hoy', 'activa los ventiladores'];
   const cmd = new URLSearchParams(location.search).get('cmd');
-  if (cmd) { window.history.replaceState(null, '', location.pathname); handle(cmd); }
+  if (cmd !== null) {
+    window.history.replaceState(null, '', location.pathname);
+    if (ATAJOS.includes(cmd)) handle(cmd);
+  }
 });
 </script>
 </body>
