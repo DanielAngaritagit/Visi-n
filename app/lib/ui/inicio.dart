@@ -36,7 +36,11 @@ class Inicio extends StatefulWidget {
   State<Inicio> createState() => _InicioState();
 }
 
-class _InicioState extends State<Inicio> {
+class _InicioState extends State<Inicio> with WidgetsBindingObserver {
+  // A la vista o en segundo plano: la nube lo usa para decidir entre orden directa o notificación
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState estado) => Nube.estado(estado == AppLifecycleState.resumed);
+
   final _entrada = TextEditingController();
   final _foco = FocusNode();
   final _scroll = ScrollController();
@@ -51,6 +55,7 @@ class _InicioState extends State<Inicio> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     Inicio.activar = _activar;
     Voz.alCambiar = (h) => setState(() => _estado = h ? Estado.hablando : (_ocupado ? Estado.pensando : Estado.reposo));
     _subs.add(Nube.dispositivos.stream.listen((l) => setState(() => _dispositivos = l)));
@@ -84,6 +89,7 @@ class _InicioState extends State<Inicio> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     for (final s in _subs) s.cancel();
     _reloj?.cancel();
     super.dispose();

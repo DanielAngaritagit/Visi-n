@@ -131,7 +131,7 @@ class Nube {
         await canal.ready;
         _canal = canal;
         espera = 2;
-        canal.sink.add(jsonEncode({'type': 'presentar', 'nombre': Platform.isAndroid ? 'Celular' : Platform.localHostname, 'tipo': tipo}));
+        canal.sink.add(jsonEncode({'type': 'presentar', 'nombre': Platform.isAndroid ? 'Celular' : Platform.localHostname, 'tipo': tipo, 'primerPlano': _primerPlano}));
         await for (final raw in canal.stream) {
           final m = jsonDecode(raw as String) as Map<String, dynamic>;
           switch (m['type']) {
@@ -151,6 +151,14 @@ class Nube {
     }
 
     intento();
+  }
+
+  // ¿La app está a la vista? Con la app en segundo plano Android no la deja abrir el Reloj: la nube manda
+  // entonces una notificación en vez de la orden directa
+  static bool _primerPlano = true;
+  static void estado(bool primerPlano) {
+    _primerPlano = primerPlano;
+    _canal?.sink.add(jsonEncode({'type': 'estado', 'primerPlano': primerPlano}));
   }
 
   static void desconectar() {

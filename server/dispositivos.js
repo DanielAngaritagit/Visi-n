@@ -42,8 +42,11 @@ async function handleUpgrade(req, socket, head) {
       if (m.type === 'presentar') {
         dev.nombre = String(m.nombre || '').trim().slice(0, 60) || dev.nombre;
         if (TYPES.has(m.tipo)) dev.tipo = m.tipo;
+        if (typeof m.primerPlano === 'boolean') dev.primerPlano = m.primerPlano;
         return broadcastList(email);
       }
+      // La app avisa si está a la vista o en segundo plano (en segundo plano Android no la deja abrir el Reloj)
+      if (m.type === 'estado') { dev.primerPlano = m.primerPlano === true; return; }
       if (m.type === 'orden') {
         const o = m.orden || {};
         if (!ACTIONS.has(o.accion)) return ws.send(JSON.stringify({ type: 'error', error: 'Acción no permitida.' }));
@@ -58,6 +61,7 @@ async function handleUpgrade(req, socket, head) {
         ws.send(JSON.stringify({ type: 'enviada', a: targets.length }));
       }
     });
+    ws.on('pong', () => { dev.vivo = true; });
     ws.on('close', () => { devices.delete(id); broadcastList(email); });
     ws.on('error', () => {});
     broadcastList(email);
@@ -65,14 +69,25 @@ async function handleUpgrade(req, socket, head) {
 }
 
 // La nube manda una orden a tus celulares (alarmas y temporizadores del Reloj); devuelve a cuántos llegó
+// Solo a los que tienen la app A LA VISTA: con la app en segundo plano la conexión puede seguir abierta, pero
+// Android no la deja abrir el Reloj, y la orden se perdería. Si no hay ninguno, quien llama manda una notificación.
 function alCelular(email, orden) {
   const msg = JSON.stringify({ type: 'orden', de: { id: 'nube', nombre: 'Visión', tipo: 'web' }, orden });
   let n = 0;
-  for (const d of devices.values()) if (d.email === email && d.tipo === 'android' && d.ws.readyState === 1) { d.ws.send(msg); n++; }
+  for (const d of devices.values()) {
+    if (d.email === email && d.tipo === 'android' && d.primerPlano !== false && d.vivo !== false && d.ws.readyState === 1) { d.ws.send(msg); n++; }
+  }
   return n;
 }
 
-// Latido para que el proxy de Render no cierre las conexiones inactivas
-setInterval(() => { for (const d of devices.values()) try { d.ws.ping(); } catch {} }, 25000).unref();
+// Latido cada 25 s: mantiene abiertas las conexiones (el proxy de Render cierra las inactivas) y cierra las que
+// ya no responden (un celular que se quedó sin señal o cerró la app sin despedirse)
+setInterval(() => {
+  for (const d of devices.values()) {
+    if (d.vivo === false) { try { d.ws.terminate(); } catch {} continue; }
+    d.vivo = false;
+    try { d.ws.ping(); } catch {}
+  }
+}, 25000).unref();
 
 module.exports = { handleUpgrade, list, alCelular };
