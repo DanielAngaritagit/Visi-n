@@ -1,0 +1,28 @@
+# Resumen del día: todos los días a las 7:00 a. m. (hora de Colombia) despierta a Visión en Render y le pide
+# mandar el resumen como notificación al celular. Render gratis se duerme y no puede despertarse solo a una hora.
+# Necesita el secreto CRON_TOKEN del repositorio (igual al de Render). También se puede lanzar a mano (Run workflow).
+# GitHub puede demorar unos minutos los flujos programados.
+name: Resumen del día
+
+on:
+  schedule:
+    - cron: '0 12 * * *' # 12:00 UTC = 7:00 a. m. en Colombia
+  workflow_dispatch:
+
+jobs:
+  resumen:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mandar el resumen al celular
+        env:
+          CRON_TOKEN: ${{ secrets.CRON_TOKEN }}
+        run: |
+          if [ -z "$CRON_TOKEN" ]; then echo "Falta el secreto CRON_TOKEN en el repositorio."; exit 1; fi
+          # Render puede tardar ~1 minuto en despertar: hasta 3 intentos
+          for intento in 1 2 3; do
+            respuesta=$(curl -s -m 120 -w '\n%{http_code}' -X POST -H "Authorization: Bearer $CRON_TOKEN" https://vision-rs2t.onrender.com/api/cron/resumen) && \
+            codigo=$(echo "$respuesta" | tail -n1) && echo "$respuesta" | head -n -1
+            if [ "$codigo" = "200" ]; then exit 0; fi
+            echo "Intento $intento: respuesta $codigo"; sleep 20
+          done
+          exit 1

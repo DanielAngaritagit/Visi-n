@@ -206,6 +206,11 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
   // avisos («🌡️ El PC se calentó»). Si llegan con la app abierta, se muestran en la conversación.
   void _notificacion(Map<String, dynamic> d, bool alAbrir) {
     final accion = d['accion'];
+    // El resumen de las 7 a. m.: al tocarlo, Visión lo lee completo
+    if (accion == 'resumen') {
+      alAbrir ? _enviar('buenos días') : _sistema('${d['titulo']} — ${d['texto_aviso']}'); // con la app abierta, en la conversación
+      return;
+    }
     if (accion == 'alarma' || accion == 'temporizador') {
       final datos = {
         'texto': d['texto'] ?? 'Visión',

@@ -416,4 +416,7 @@ async function manejar(email, texto, { enviarAlCelular, esCelular }) {
   return { dice: 'No entendí qué recordarte ni cuándo. Prueba «recuérdame mañana a las 8 la clase» o «pon una alarma a las 6».' };
 }
 
-module.exports = { disponible, urlConexion, callback, conectado, desconectar, manejar, musica, contacto };
+// Solo lectura, para el resumen del día (eventos de hoy, tareas pendientes)
+const leer = (email, url) => google(email, url);
+
+module.exports = { disponible, urlConexion, callback, conectado, desconectar, manejar, musica, contacto, leer };

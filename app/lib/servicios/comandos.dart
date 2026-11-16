@@ -158,6 +158,11 @@ class Comandos {
       if (RegExp(r'^(no|cancela|cancelalo|mejor no|no gracias|deja asi|olvidalo)$').hasMatch(s)) return 'Listo, no hice nada.';
     }
 
+    // «Buenos días, Visión»: clima, eventos de hoy, tareas, dólar y el pendiente más urgente
+    if (RegExp(r'^(buenos dias|buen dia|resumen del dia|mi resumen del dia|como esta mi dia|que tengo (para )?hoy|que hay para hoy)( vision)?$').hasMatch(s)) {
+      return Nube.resumen();
+    }
+
     // Recordatorios (Google Calendar), tareas (Google Tasks), alarmas y temporizadores (Reloj del celular)
     if (_recordatorio.hasMatch(s) && !_pregunta.hasMatch(s)) {
       final r = await Nube.recordatorio(texto);

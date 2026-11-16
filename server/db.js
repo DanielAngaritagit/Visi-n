@@ -244,6 +244,12 @@ async function deleteGoogleToken(email) {
   await q('DELETE FROM google_tokens WHERE email = $1', [email]);
 }
 
+// Una nota de la copia del cerebro (p. ej. «00 Inicio.md», con los pendientes globales)
+async function getNote(ruta) {
+  if (!pool) return mem.notas.get(ruta)?.contenido || null;
+  return (await q('SELECT contenido FROM notas WHERE ruta = $1', [ruta])).rows[0]?.contenido || null;
+}
+
 /* ---------- Celulares para notificaciones push ---------- */
 async function savePushToken(email, token) {
   if (!pool) return void mem.push.set(token, email);
@@ -259,7 +265,7 @@ async function deletePushToken(token) {
 }
 
 module.exports = {
-  savePushToken, pushTokens, deletePushToken,
+  savePushToken, pushTokens, deletePushToken, getNote,
   init, createSession, sessionEmail, deleteSession, purgeSessions, getSettings, saveSettings, addHistory, getHistory,
   notesManifest, upsertNotes, deleteNotes, brainContext, brainStats, addPending, pendingList, markApplied,
   getGoogleToken, saveGoogleToken, deleteGoogleToken,

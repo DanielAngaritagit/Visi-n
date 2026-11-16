@@ -1160,6 +1160,12 @@ function localCommand(t, retry = false) {
     window.open(CLOUD ? '/api/google/conectar' : NUBE + '/api/google/conectar', '_blank');
     return 'Abrí la página de Google: elige tu cuenta y acepta los permisos de Calendar y Tasks. Si dice «Google no verificó esta app», entra por Avanzado.';
   }
+  // «Buenos días, Visión»: clima, eventos de hoy, tareas, dólar y el pendiente más urgente
+  if (/^(buenos dias|buen dia|resumen del dia|mi resumen del dia|como esta mi dia|que tengo (para )?hoy|que hay para hoy)( vision)?$/.test(s)) {
+    return CLOUD
+      ? fetch('/api/resumen', { signal: AbortSignal.timeout(70000) }).then(r => r.json()).then(r => r.dice, () => 'La nube tardó demasiado (estaba despertando). Vuelve a pedírmelo.')
+      : bridgeUp ? post('/resumen', {}).then(r => r.dice) : needBridge;
+  }
   // «Prueba las notificaciones»: manda una notificación de prueba al celular y dice exactamente qué pasó
   if (/^(prueba|probar|proba) (las )?notificaciones( del celular| push)?$/.test(s)) {
     return CLOUD

@@ -47,6 +47,13 @@ class Nube {
     return j;
   }
 
+  /// «Buenos días, Visión»: {dice} con clima, eventos de hoy, tareas, dólar y el pendiente más urgente
+  static Future<String> resumen() async {
+    if (!Sesion.activa) return 'Inicia sesión con Google (menú ⋮) para tu resumen del día.';
+    final r = await http.get(Uri.parse('$nubeUrl/api/resumen'), headers: Sesion.cabeceras).timeout(const Duration(seconds: 70));
+    return '${(jsonDecode(utf8.decode(r.bodyBytes)) as Map)['dice']}';
+  }
+
   /// YouTube Music con tu cuenta ({accion, cancion?, playlist?, nombre?}) y tus contactos ({nombre}): {dice, url?, contacto?}
   static Future<Map<String, dynamic>> musica(Map<String, dynamic> datos) => _post('/api/musica', datos);
   static Future<Map<String, dynamic>> contacto(String nombre) => _post('/api/contacto', {'nombre': nombre});
