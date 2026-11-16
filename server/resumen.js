@@ -1,4 +1,4 @@
-// Resumen del día («Buenos días, Visión»): clima de Bucaramanga, eventos de hoy (Calendar), tareas pendientes
+// Resumen del día («Buenos días, Visión»): clima de donde estés (Bucaramanga si no se sabe), eventos de hoy (Calendar), tareas pendientes
 // (Tasks), el dólar (TRM oficial) y el pendiente más urgente del cerebro. Lo arma la nube sin usar IA (rápido y
 // sin cuota). Cada parte es independiente: si una falla, el resumen sale sin ella.
 // Todos los días a las 7:00 a. m. GitHub Actions despierta a Render y llega como notificación al celular.
@@ -24,13 +24,42 @@ function cielo(c) {
   return 'hay tormenta';
 }
 
-async function clima() {
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${CIUDAD.lat}&longitude=${CIUDAD.lon}&timezone=${encodeURIComponent(ZONA)}` +
+// Nombre del lugar para unas coordenadas (OpenStreetMap, gratis y sin clave; se guarda para no repetir la consulta)
+const lugares = new Map();
+async function nombreDelLugar(lat, lon) {
+  const clave = `${lat.toFixed(2)},${lon.toFixed(2)}`; // ~1 km
+  if (lugares.has(clave)) return lugares.get(clave);
+  const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=12&accept-language=es&lat=${lat}&lon=${lon}`, {
+    headers: { 'User-Agent': 'VISION-asistente-personal/1.0 (uso personal)' }, signal: AbortSignal.timeout(8000)
+  });
+  const a = (await r.json()).address || {};
+  const nombre = a.city || a.town || a.village || a.municipality || a.suburb || a.county || a.state || null;
+  if (nombre) lugares.set(clave, nombre);
+  return nombre;
+}
+
+// Dónde estás: la ubicación que manda el dispositivo al pedir el resumen (y se recuerda para el de las 7 a. m.);
+// si no llega ninguna, la última guardada; si nunca hubo, Bucaramanga
+async function ubicacion(email, lat, lon) {
+  const valida = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a) <= 90 && Math.abs(b) <= 180;
+  if (valida(lat, lon)) {
+    const nombre = await nombreDelLugar(lat, lon).catch(() => null) || 'donde estás';
+    const u = { lat: Math.round(lat * 1000) / 1000, lon: Math.round(lon * 1000) / 1000, nombre }; // ~100 m: suficiente para el clima
+    const ajustes = await db.getSettings(email).catch(() => ({}));
+    await db.saveSettings(email, { ...ajustes, ubicacion: u }).catch(() => {});
+    return u;
+  }
+  const guardada = (await db.getSettings(email).catch(() => ({}))).ubicacion;
+  return guardada && valida(guardada.lat, guardada.lon) ? guardada : CIUDAD;
+}
+
+async function clima({ lat, lon, nombre } = CIUDAD) {
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&timezone=${encodeURIComponent(ZONA)}` +
     '&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=1';
   const j = await (await fetch(url, { signal: AbortSignal.timeout(10000) })).json();
   const ahora = Math.round(j.current.temperature_2m), max = Math.round(j.daily.temperature_2m_max[0]), min = Math.round(j.daily.temperature_2m_min[0]);
   const lluvia = j.daily.precipitation_probability_max[0];
-  return `En ${CIUDAD.nombre} hay ${ahora} °C y ${cielo(j.current.weather_code)}; hoy entre ${min} y ${max} °C` +
+  return `${nombre === 'donde estás' ? 'Donde estás' : `En ${nombre}`} hay ${ahora} °C y ${cielo(j.current.weather_code)}; hoy entre ${min} y ${max} °C` +
     (lluvia >= 20 ? `, con ${lluvia} % de probabilidad de lluvia${lluvia >= 60 ? ': lleva paraguas' : ''}.` : ', sin lluvia a la vista.');
 }
 
@@ -81,15 +110,18 @@ async function pendiente() {
 }
 
 // Devuelve {dice: texto completo (para leer en voz alta), corto: versión para la notificación}
-async function armar(email) {
+// lat/lon: dónde estás al pedirlo (opcional)
+async function armar(email, { lat, lon } = {}) {
   // El nombre de tus Ajustes («Daniel»), no el de Google («Keiner Daniel»)
   const nombre = (await db.getSettings(email).catch(() => ({}))).name?.trim() || 'Daniel';
+  const num = v => (v === null || v === undefined || v === '' ? NaN : Number(v)); // (Number(null) sería 0)
+  const lugar = await ubicacion(email, num(lat), num(lon));
   const ahora = colombia();
   const saludo = ahora.getUTCHours() < 12 ? 'Buenos días' : ahora.getUTCHours() < 19 ? 'Buenas tardes' : 'Buenas noches';
   const fecha = new Date().toLocaleDateString('es-CO', { timeZone: ZONA, weekday: 'long', day: 'numeric', month: 'long' });
   const conectado = await google.conectado(email).catch(() => false);
   const partes = await Promise.allSettled([
-    conTope(clima()),
+    conTope(clima(lugar)),
     conectado ? conTope(eventos(email)) : Promise.reject(new Error('sin Google')),
     conectado ? conTope(tareas(email)) : Promise.reject(new Error('sin Google')),
     conTope(dolar(), 26000),

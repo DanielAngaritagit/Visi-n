@@ -2,6 +2,9 @@
     <!-- Internet (nube, Claude en tu PC) y micrófono (dictado) -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- Ubicación solo al pedir el resumen del día (el clima de donde estés) -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <!-- Crear alarmas y temporizadores en el Reloj del celular -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
     <application

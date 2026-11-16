@@ -1102,7 +1102,8 @@ http.createServer(async (req, res) => {
     }
     // «Buenos días, Visión» desde la Visión local: lo arma la nube (allí están Calendar, Tasks y la copia del cerebro)
     if (req.method === 'POST' && req.url === '/resumen') {
-      return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente/resumen', {}).catch(e => ({ dice: e.message }))));
+      const { lat, lon } = await readBody(req); // dónde estás (para el clima), si el navegador lo dio
+      return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente/resumen', { lat, lon }).catch(e => ({ dice: e.message }))));
     }
     // «Prueba las notificaciones» desde la Visión local
     if (req.method === 'POST' && req.url === '/push-prueba') {

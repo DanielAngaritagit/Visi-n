@@ -162,7 +162,8 @@ async function api(req, res, pathname) {
   }
   if (pathname === '/api/agente/resumen' && req.method === 'POST') {
     if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
-    return json(res, 200, await resumen.armar(env.ALLOWED_EMAIL));
+    const { lat, lon } = await readJson(req, 1024).catch(() => ({}));
+    return json(res, 200, await resumen.armar(env.ALLOWED_EMAIL, { lat, lon }));
   }
   // Avisos del PC al celular («🌡️ El PC se calentó…»), con el mismo token del agente
   if (pathname === '/api/agente/aviso' && req.method === 'POST') {
@@ -214,7 +215,11 @@ async function api(req, res, pathname) {
     return json(res, 200, { ok: true, push: push.disponible() });
   }
   // «Buenos días, Visión»: el resumen del día
-  if (pathname === '/api/resumen' && req.method === 'GET') return json(res, 200, await resumen.armar(email));
+  // ?lat=&lon=: dónde estás al pedirlo (el clima sale de ahí)
+  if (pathname === '/api/resumen' && req.method === 'GET') {
+    const q = new URL(req.url, 'http://localhost').searchParams;
+    return json(res, 200, await resumen.armar(email, { lat: q.get('lat'), lon: q.get('lon') }));
+  }
   if (pathname === '/api/musica' && req.method === 'POST') return json(res, 200, await musica(email, await readJson(req, 8 * 1024)));
   if (pathname === '/api/contacto' && req.method === 'POST') return json(res, 200, await contacto(email, await readJson(req, 8 * 1024)));
   if (pathname === '/api/recordatorio' && req.method === 'POST') {
@@ -268,7 +273,7 @@ async function api(req, res, pathname) {
     const body = await readJson(req, 8 * 1024);
     const clean = {};
     for (const [k, type] of Object.entries(SETTINGS_KEYS)) if (typeof body[k] === type) clean[k] = type === 'string' ? body[k].slice(0, 200) : body[k];
-    await db.saveSettings(email, clean);
+    await db.saveSettings(email, { ...await db.getSettings(email), ...clean }); // sin borrar lo que no viene (p. ej. tu última ubicación)
     return json(res, 200, clean);
   }
 

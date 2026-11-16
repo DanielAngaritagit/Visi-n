@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:web_socket_channel/io.dart';
@@ -59,10 +60,30 @@ class Nube {
     }
   }
 
+  /// Dónde estás ahora (para el clima del resumen), o null si no hay permiso, el GPS está apagado o tarda.
+  /// Si la posición actual tarda más de 8 s, sirve la última conocida.
+  static Future<Position?> _dondeEstoy() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) return null;
+      var permiso = await Geolocator.checkPermission();
+      if (permiso == LocationPermission.denied) permiso = await Geolocator.requestPermission();
+      if (permiso == LocationPermission.denied || permiso == LocationPermission.deniedForever) return null;
+      return await Geolocator.getCurrentPosition(
+              locationSettings: const LocationSettings(accuracy: LocationAccuracy.low, timeLimit: Duration(seconds: 8)))
+          .catchError((_) => Geolocator.getLastKnownPosition().then((p) => p!));
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// «Buenos días, Visión»: {dice} con clima, eventos de hoy, tareas, dólar y el pendiente más urgente
   static Future<String> resumen() async {
     if (!Sesion.activa) return 'Inicia sesión con Google (menú ⋮) para tu resumen del día.';
-    final r = await http.get(Uri.parse('$nubeUrl/api/resumen'), headers: Sesion.cabeceras).timeout(const Duration(seconds: 70));
+    final u = await _dondeEstoy();
+    final r = await http
+        .get(Uri.parse('$nubeUrl/api/resumen${u == null ? '' : '?lat=${u.latitude}&lon=${u.longitude}'}'), headers: Sesion.cabeceras)
+        .timeout(const Duration(seconds: 70));
     return '${(jsonDecode(utf8.decode(r.bodyBytes)) as Map)['dice']}';
   }
 

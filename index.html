@@ -1136,6 +1136,20 @@ function sistemaPC(datos) {
   });
 }
 
+// Dónde estás ahora ({lat, lon}) o null si el navegador no lo sabe, lo negaste o tarda más de 8 s.
+// (En el PC es la ubicación aproximada de Windows por el Wi-Fi; en el celular, el GPS.)
+function dondeEstoy() {
+  if (!navigator.geolocation) return Promise.resolve(null);
+  return new Promise(ok => {
+    const fin = setTimeout(() => ok(null), 9000);
+    navigator.geolocation.getCurrentPosition(
+      p => { clearTimeout(fin); ok({ lat: p.coords.latitude, lon: p.coords.longitude }); },
+      () => { clearTimeout(fin); ok(null); },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 10 * 60000 }
+    );
+  });
+}
+
 function localCommand(t, retry = false) {
   const crudo = norm(t).replace(/[¿?¡!.,:;]/g, ' ').replace(/\s+/g, ' ').trim();
   let s = stripWake(crudo)
@@ -1162,9 +1176,11 @@ function localCommand(t, retry = false) {
   }
   // «Buenos días, Visión»: clima, eventos de hoy, tareas, dólar y el pendiente más urgente
   if (/^(buenos dias|buen dia|resumen del dia|mi resumen del dia|como esta mi dia|que tengo (para )?hoy|que hay para hoy)( vision)?$/.test(s)) {
-    return CLOUD
-      ? fetch('/api/resumen', { signal: AbortSignal.timeout(70000) }).then(r => r.json()).then(r => r.dice, () => 'La nube tardó demasiado (estaba despertando). Vuelve a pedírmelo.')
-      : bridgeUp ? post('/resumen', {}).then(r => r.dice) : needBridge;
+    if (!CLOUD && !bridgeUp) return needBridge;
+    // El clima sale de donde estés: se pide la ubicación (sin ella, la nube usa la última conocida)
+    return dondeEstoy().then(u => CLOUD
+      ? fetch('/api/resumen' + (u ? `?lat=${u.lat}&lon=${u.lon}` : ''), { signal: AbortSignal.timeout(70000) }).then(r => r.json()).then(r => r.dice, () => 'La nube tardó demasiado (estaba despertando). Vuelve a pedírmelo.')
+      : post('/resumen', u || {}).then(r => r.dice));
   }
   // «Prueba las notificaciones»: manda una notificación de prueba al celular y dice exactamente qué pasó
   if (/^(prueba|probar|proba) (las )?notificaciones( del celular| push)?$/.test(s)) {
