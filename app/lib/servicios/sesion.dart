@@ -121,6 +121,12 @@ class Sesion {
     await _almacen.write(key: 'nombre', value: nombre);
   }
 
+  /// Tu nombre preferido (de los Ajustes de Visión) en vez del de Google; se recuerda para el próximo saludo
+  static Future<void> usarNombre(String n) async {
+    nombre = n;
+    await _almacen.write(key: 'nombre', value: n);
+  }
+
   static Future<void> cerrar() async {
     if (token != null) {
       await http.delete(Uri.parse('$nubeUrl/api/sesion'), headers: cabeceras).catchError((_) => http.Response('', 500));

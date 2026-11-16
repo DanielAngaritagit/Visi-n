@@ -67,6 +67,8 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     Nube.conectar(_celular ? 'android' : 'escritorio');
     if (_celular) {
       Celular.cargarApps();
+      // El nombre de tus Ajustes («Daniel») para los próximos saludos, igual que en el PC
+      Nube.nombrePreferido().then((n) { if (n != null && n != Sesion.nombre) Sesion.usarNombre(n); });
       Push.iniciar(_notificacion).then((problema) { if (problema != null && mounted) _sistema('🔔 $problema'); });
     } else {
       launchAtStartup.isEnabled().then((v) => setState(() => _alArrancar = v));

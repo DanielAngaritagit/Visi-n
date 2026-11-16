@@ -47,6 +47,18 @@ class Nube {
     return j;
   }
 
+  /// Tu nombre de los Ajustes de Visión («Daniel»), para saludarte igual que en el PC; null si no hay
+  static Future<String?> nombrePreferido() async {
+    if (!Sesion.activa) return null;
+    try {
+      final r = await http.get(Uri.parse('$nubeUrl/api/ajustes'), headers: Sesion.cabeceras).timeout(const Duration(seconds: 60));
+      final n = '${(jsonDecode(utf8.decode(r.bodyBytes)) as Map)['name'] ?? ''}'.trim();
+      return r.statusCode == 200 && n.isNotEmpty ? n : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// «Buenos días, Visión»: {dice} con clima, eventos de hoy, tareas, dólar y el pendiente más urgente
   static Future<String> resumen() async {
     if (!Sesion.activa) return 'Inicia sesión con Google (menú ⋮) para tu resumen del día.';

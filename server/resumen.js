@@ -81,7 +81,9 @@ async function pendiente() {
 }
 
 // Devuelve {dice: texto completo (para leer en voz alta), corto: versión para la notificación}
-async function armar(email, nombre = 'Daniel') {
+async function armar(email) {
+  // El nombre de tus Ajustes («Daniel»), no el de Google («Keiner Daniel»)
+  const nombre = (await db.getSettings(email).catch(() => ({}))).name?.trim() || 'Daniel';
   const ahora = colombia();
   const saludo = ahora.getUTCHours() < 12 ? 'Buenos días' : ahora.getUTCHours() < 19 ? 'Buenas tardes' : 'Buenas noches';
   const fecha = new Date().toLocaleDateString('es-CO', { timeZone: ZONA, weekday: 'long', day: 'numeric', month: 'long' });
