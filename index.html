@@ -66,6 +66,15 @@
   .hud > * { min-width: 0; }
   .left { grid-area: left; } .center { grid-area: center; } .right { grid-area: right; }
   .col { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+  /* Celular (una columna): primero lo que más se usa (comandos y juegos), al final lo informativo */
+  @media (max-width: 719px) {
+    .hud { display: flex; flex-direction: column; }
+    .col { display: contents; }
+    .center { order: 0; } .p-cmds { order: 1; } .p-games { order: 2; } .today { order: 3; }
+    .left > .panel:first-child { order: 4; } .p-audio { order: 5; } .p-vault { order: 6; }
+  }
+  /* Dos columnas (tablet, ventana a media pantalla): Vitales, Hoy, Audio y Vault a la izquierda; comandos y
+     juegos a la derecha, para que las dos midan parecido y no quede un hueco vacío */
   @media (min-width: 720px) {
     .hud { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "center center" "left right"; }
   }
@@ -86,6 +95,11 @@
   .meter { height: 0.35rem; background: var(--panel-2); border-radius: 99px; overflow: hidden; }
   .meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--purple), var(--accent)); border-radius: 99px; transition: width 0.6s; }
   .vital .val { color: var(--text); min-width: 3.5rem; text-align: right; }
+  .vital > span:not(.val) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* «Claude Code» en una línea */
+  /* Escritorio con la columna izquierda angosta (290 px): un poco más compacto para que cada fila quepa en una línea */
+  @media (min-width: 1150px) and (max-width: 1799px) {
+    .vital { font-size: 0.72rem; grid-template-columns: 5.2rem minmax(0, 1fr) auto; gap: 0.45rem; }
+  }
   .light { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--dim); margin-right: 0.35rem; }
   .light.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
   .light.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
@@ -295,6 +309,17 @@
       <h2>HOY <span id="todayDate"></span></h2>
       <div id="todayBody"><p class="empty">Di «Resumen» para cargar tu agenda y «Plan de hoy» para fijar tus 3 prioridades.</p></div>
     </section>
+
+    <section class="panel p-audio" aria-label="Audio">
+      <h2>AUDIO I/O <span id="ioMode">en espera</span></h2>
+      <canvas id="wave" aria-hidden="true"></canvas>
+      <div class="io"><span><i class="light" id="inLight"></i>ENTRADA</span><span><i class="light" id="outLight"></i>SALIDA</span></div>
+    </section>
+
+    <section class="panel p-vault" aria-label="Vault">
+      <h2>VAULT <span id="noteCount"></span></h2>
+      <ul class="notes" id="notes"><li class="empty">Inicia el puente para ver tu memoria.</li></ul>
+    </section>
   </aside>
 
   <section class="center" aria-label="Visión">
@@ -324,7 +349,7 @@
   </section>
 
   <aside class="col right">
-    <section class="panel" aria-label="Comandos">
+    <section class="panel p-cmds" aria-label="Comandos">
       <h2>COMANDOS <span>skills</span></h2>
       <div class="cmds">
         <button class="cmd" data-cmd="Resumen"><b>Resumen</b><small>inbox · agenda · noticias</small></button>
@@ -342,7 +367,7 @@
       </div>
     </section>
 
-    <section class="panel" aria-label="Juegos y equipo">
+    <section class="panel p-games" aria-label="Juegos y equipo">
       <h2>JUEGOS <span>di «juega …»</span></h2>
       <div class="chips" id="games" style="margin-top:0"><span class="empty">Inicia el puente para ver tus juegos.</span></div>
       <h2 style="margin-top:0.9rem">PROGRAMAS <span>di «abre …»</span></h2>
@@ -352,17 +377,6 @@
         <button class="cmd" data-cmd="ventiladores"><b>Ventiladores</b><small id="fanCmd">Cooler Boost</small></button>
         <button class="cmd" data-cmd="pausa"><b>Pausa / Play</b><small>música y video</small></button>
       </div>
-    </section>
-
-    <section class="panel" aria-label="Audio">
-      <h2>AUDIO I/O <span id="ioMode">en espera</span></h2>
-      <canvas id="wave" aria-hidden="true"></canvas>
-      <div class="io"><span><i class="light" id="inLight"></i>ENTRADA</span><span><i class="light" id="outLight"></i>SALIDA</span></div>
-    </section>
-
-    <section class="panel" aria-label="Vault">
-      <h2>VAULT <span id="noteCount"></span></h2>
-      <ul class="notes" id="notes"><li class="empty">Inicia el puente para ver tu memoria.</li></ul>
     </section>
   </aside>
 </main>
