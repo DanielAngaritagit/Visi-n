@@ -14,6 +14,7 @@ const google = require('./google');
 const push = require('./push');
 const resumen = require('./resumen');
 const vigilancia = require('./vigilancia');
+const noticias = require('./noticias');
 const crypto = require('crypto');
 
 const ROOT = path.join(__dirname, '..');
@@ -176,6 +177,11 @@ async function api(req, res, pathname) {
     const { texto } = await readJson(req, 8 * 1024);
     return json(res, 200, await vigilancia.orden(env.ALLOWED_EMAIL, String(texto || '').slice(0, 300)));
   }
+  if (pathname === '/api/agente/noticias' && req.method === 'POST') {
+    if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
+    const { texto } = await readJson(req, 8 * 1024);
+    return json(res, 200, await noticias.orden(String(texto || '').slice(0, 300)));
+  }
   if (pathname === '/api/agente/resumen' && req.method === 'POST') {
     if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
     const { lat, lon } = await readJson(req, 1024).catch(() => ({}));
@@ -235,6 +241,11 @@ async function api(req, res, pathname) {
   if (pathname === '/api/resumen' && req.method === 'GET') {
     const q = new URL(req.url, 'http://localhost').searchParams;
     return json(res, 200, await resumen.armar(email, { lat: q.get('lat'), lon: q.get('lon') }));
+  }
+  // Noticias solo de tus temas (trap argentino, rock, cine de ciencia ficción, videojuegos)
+  if (pathname === '/api/noticias' && req.method === 'POST') {
+    const { texto } = await readJson(req, 8 * 1024);
+    return json(res, 200, await noticias.orden(String(texto || '').slice(0, 300)));
   }
   if (pathname === '/api/juegos' && req.method === 'POST') {
     const { texto } = await readJson(req, 8 * 1024);

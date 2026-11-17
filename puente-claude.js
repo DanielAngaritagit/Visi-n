@@ -1143,9 +1143,9 @@ http.createServer(async (req, res) => {
       return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente' + req.url, datos).catch(e => ({ dice: e.message }))));
     }
     // Juegos gratis y precios de juegos desde la Visión local: los vigila la nube (avisa al celular)
-    if (req.method === 'POST' && req.url === '/juegos') {
+    if (req.method === 'POST' && (req.url === '/juegos' || req.url === '/noticias')) { // y noticias de tus temas
       const { texto } = await readBody(req);
-      return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente/juegos', { texto }).catch(e => ({ dice: e.message }))));
+      return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente' + req.url, { texto }).catch(e => ({ dice: e.message }))));
     }
     // «Buenos días, Visión» desde la Visión local: lo arma la nube (allí están Calendar, Tasks y la copia del cerebro)
     if (req.method === 'POST' && req.url === '/resumen') {
