@@ -17,6 +17,7 @@ import '../servicios/oido.dart';
 import '../servicios/push.dart';
 import '../servicios/sesion.dart';
 import '../servicios/voz.dart';
+import 'biblioteca.dart';
 import 'orbe.dart';
 import 'tema.dart';
 
@@ -57,6 +58,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     Inicio.activar = _activar;
+    Comandos.abrirBiblioteca = _abrirBiblioteca;
     Voz.alCambiar = (h) => setState(() => _estado = h ? Estado.hablando : (_ocupado ? Estado.pensando : Estado.reposo));
     _subs.add(Nube.dispositivos.stream.listen((l) => setState(() => _dispositivos = l)));
     _subs.add(Nube.ordenes.stream.listen(_orden));
@@ -252,6 +254,20 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     }
   }
 
+  // Biblioteca de juegos: lo que elijas allí llega como una orden normal («abre X en el pc»)
+  Future<void> _abrirBiblioteca() async {
+    final orden = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const Biblioteca()));
+    if (orden != null && mounted) {
+      // Si Visión aún termina de responder («Tu biblioteca…»), se espera un momento
+      for (var i = 0; _ocupado && i < 20; i++) { await Future.delayed(const Duration(milliseconds: 250)); }
+      _enviar(orden, '🎮 Biblioteca');
+    }
+  }
+
+  static final _pesado = RegExp(r'\b(analiza|analisis|compara|comparativa|redacta|escribe|elabora|disena|programa|codigo|script|plan|'
+      r'estrategia|informe|ensayo|paso a paso|a fondo|en profundidad|detallad[oa]|en detalle|pros y contras|ventajas y desventajas|'
+      r'optimiza|corrige|depura|investiga|investigacion)\b');
+
   Future<void> _enviar([String? t, String? etiqueta]) async {
     final texto = (t ?? _entrada.text).trim();
     if (texto.isEmpty || _ocupado) return;
@@ -287,7 +303,9 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       var final_ = '';
       double? primera;
       final locutor = Locutor(); // empieza a hablar con la primera frase, sin esperar el resto
-      await for (final parte in Motor.chat(texto, profundo: _profundo)) {
+      // Lo que pide pensar (analizar, planear, programar…) o es largo usa el razonamiento completo, como en la web
+      final profundo = _profundo || texto.length > 240 || _pesado.hasMatch(norm(texto));
+      await for (final parte in Motor.chat(texto, profundo: profundo)) {
         if (parte == null) { locutor.reiniciar(); setState(() => burbuja.texto = '…'); continue; }
         if (parte.startsWith('\u0000')) { final_ = parte.substring(1); continue; }
         primera ??= DateTime.now().difference(inicio).inMilliseconds / 1000;
@@ -296,7 +314,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
         if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
       }
       final segundos = DateTime.now().difference(inicio).inMilliseconds / 1000;
-      final origen = 'Claude Code${_profundo ? ' · profundo' : ''}';
+      final origen = 'Claude Code${profundo ? ' · profundo' : ''}';
       setState(() {
         burbuja.texto = final_;
         burbuja.etiqueta = '$origen · ${primera != null ? 'primera frase ${primera.toStringAsFixed(1)} s · ' : ''}total ${segundos.toStringAsFixed(1)} s';
@@ -366,6 +384,11 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
                   _luz(Sesion.activa && _dispositivos.isNotEmpty,
                       !Sesion.activa ? 'Sin sesión' : _dispositivos.isEmpty ? 'Nube desconectada' : 'Nube · ${otros.length} dispositivo${otros.length == 1 ? '' : 's'} más'),
                 ]),
+              ),
+              IconButton(
+                tooltip: 'Biblioteca de juegos',
+                onPressed: _abrirBiblioteca,
+                icon: Icon(Icons.sports_esports_outlined, color: _motor ? Tema.texto : Tema.apagado),
               ),
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert, color: Tema.tenue),

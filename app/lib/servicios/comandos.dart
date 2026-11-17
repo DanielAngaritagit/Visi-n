@@ -123,6 +123,10 @@ class Comandos {
   static List<Map<String, dynamic>> juegos = [];
   static List<Map<String, dynamic>> rutinas = []; // «modo juego»… (rutinas.json del PC)
   static DateTime _juegosCargados = DateTime(2000);
+  /// La pantalla de inicio abre la biblioteca de juegos con esto («modo juego», «mis juegos»…)
+  static void Function()? abrirBiblioteca;
+  static final _biblioteca = RegExp(r'^(?:activa |entra en |pon )?(?:el )?modo (juegos?|gamer|gaming|jugar)$|'
+      r'^(hora de jugar|vamos a jugar|a jugar|mis juegos|(abre )?(la |mi )?biblioteca( de juegos)?)$');
 
   static Future<void> cargarJuegos() async {
     _juegosCargados = DateTime.now();
@@ -199,6 +203,12 @@ class Comandos {
       final r = await Motor.post('/rutina', {'nombre': rutina['nombre']});
       final fallos = (r['fallos'] as List?) ?? [];
       return '${r['dice']}${fallos.isEmpty ? '' : ' (No pude con todo: ${fallos.join('; ')})'}';
+    }
+
+    // Biblioteca de juegos del PC (si una rutina usa la misma frase, gana la rutina)
+    if (_biblioteca.hasMatch(s) && abrirBiblioteca != null) {
+      abrirBiblioteca!();
+      return 'Tu biblioteca. ¿A qué jugamos?';
     }
 
     // Celular: «abre X» abre la app del celular si la tiene (WhatsApp, Instagram, Among Us…); si no, sigue

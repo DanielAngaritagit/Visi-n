@@ -184,8 +184,11 @@ async function brainContext(question, limit = 5) {
                        WHERE tsv @@ consulta ORDER BY ts_rank(tsv, consulta) DESC LIMIT $2`, [words.join(' | '), limit])).rows;
     }
   }
-  const inicio = pool ? (await q(`SELECT ruta, titulo, contenido FROM notas WHERE ruta = '00 Inicio.md'`)).rows[0] : mem.notas.get('00 Inicio.md');
-  if (inicio && !rows.some(n => n.ruta === inicio.ruta)) rows.unshift(inicio);
+  // Siempre: 00 Inicio (enlaza todo) y tu perfil (quién eres, para personalizar la respuesta)
+  for (const ruta of ['Yo/Perfil.md', '00 Inicio.md']) {
+    const n = pool ? (await q('SELECT ruta, titulo, contenido FROM notas WHERE ruta = $1', [ruta])).rows[0] : mem.notas.get(ruta);
+    if (n && !rows.some(r => r.ruta === n.ruta)) rows.unshift(n);
+  }
 
   // Como en Obsidian: se siguen los enlaces [[…]] de las líneas que mencionan algo de la pregunta,
   // incluso palabras cortas («CV» → «- [ ] [[Perfil]]: ajustes al CV» → Perfil.md)
@@ -204,7 +207,7 @@ async function brainContext(question, limit = 5) {
       : [...mem.notas.values()].filter(n => missing.includes(n.ruta.split('/').pop()));
     rows.push(...extra.slice(0, 4));
   }
-  return rows.slice(0, limit + 4).map(({ ruta, titulo, contenido }) => ({ ruta, titulo, contenido: contenido.slice(0, 8000) }));
+  return rows.slice(0, limit + 6).map(({ ruta, titulo, contenido }) => ({ ruta, titulo, contenido: contenido.slice(0, 8000) }));
 }
 
 async function brainStats() {

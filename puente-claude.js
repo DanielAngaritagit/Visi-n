@@ -130,10 +130,15 @@ const session = {
       const timer = setTimeout(() => { this.stop(); this.pending?.reject(new Error('Claude tardó demasiado en responder.')); }, 300000);
       this.pending = { onDelta, hadText: false, resolve: done(resolve), reject: done(reject) };
       // Sesión recién empezada: no recuerda nada; se le pasan las últimas conversaciones para que retome el hilo
-      const recientes = this.count === 1 ? conversacionesRecientes() : '';
-      const texto = recientes
-        ? `[Memoria: tus últimas conversaciones con Daniel, de sesiones anteriores. Úsalas solo si vienen al caso; no las menciones si no.]\n${recientes}\n\n---\n\n${content}`
-        : content;
+      // y quién es Daniel (Yo/Perfil.md), para que cada respuesta lo tenga presente sin tener que buscarlo
+      let texto = content;
+      if (this.count === 1) {
+        const recientes = conversacionesRecientes();
+        const perfil = perfilDeDaniel();
+        texto = (perfil ? `[Quién es Daniel (de Yo/Perfil.md en su cerebro; tenlo presente para personalizar, sin recitarlo):]\n${perfil}\n\n` : '') +
+          (recientes ? `[Memoria: tus últimas conversaciones con Daniel, de sesiones anteriores. Úsalas solo si vienen al caso; no las menciones si no.]\n${recientes}\n\n` : '') +
+          ((perfil || recientes) ? `---\n\n${content}` : content);
+      }
       this.proc.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: texto } }) + '\n');
     });
     const p = this.queue.then(run, run);
@@ -177,6 +182,12 @@ function buildPrompt({ message, context, research, history, deep }) {
   let prompt = `[${new Date().toLocaleString('es', { hour12: true })}]\n`;
   if (deep && history?.length > 1) {
     prompt += `Conversación hasta ahora:\n\n${history.map(m => `${m.role === 'user' ? 'Usuario' : 'Visión'}: ${m.text}`).join('\n\n')}\n\nResponde al último mensaje del usuario.`;
+  } else if (deep) {
+    // Claude aparte, sin memoria: quién es Daniel y lo último que hablaron (p. ej. desde el celular, que no manda historial)
+    const perfil = perfilDeDaniel(), recientes = conversacionesRecientes(6, 3000);
+    if (perfil) prompt += `[Quién es Daniel (Yo/Perfil.md):]\n${perfil}\n\n`;
+    if (recientes) prompt += `[Lo último que hablaron, por si la pregunta sigue de ahí:]\n${recientes}\n\n---\n\n`;
+    prompt += message;
   } else {
     // Turnos que este Claude no vio (los respondió Gemini o el modo profundo)
     if (context) prompt += `Contexto: mientras tanto se habló esto:\n${context}\n\n`;
@@ -251,7 +262,7 @@ function status() {
 
 // Memoria entre conversaciones: las últimas `max` charlas (de los últimos 3 días) tal como quedaron en
 // Visión/Conversaciones, recortadas para no gastar de más. Se le dan a Claude al empezar una sesión nueva.
-function conversacionesRecientes(max = 8, limite = 3500) {
+function conversacionesRecientes(max = 12, limite = 5000) {
   const corto = (t, n) => (t.length > n ? t.slice(0, n) + '…' : t).replace(/\s+/g, ' ');
   const turnos = [];
   try {
@@ -267,6 +278,14 @@ function conversacionesRecientes(max = 8, limite = 3500) {
   } catch { return ''; }
   const r = turnos.slice(-max).join('\n\n');
   return r.length > limite ? r.slice(-limite) : r;
+}
+
+// Yo/Perfil.md sin el frontmatter, recortado (lo mantiene al día la memoria automática)
+function perfilDeDaniel(limite = 3500) {
+  try {
+    const t = fs.readFileSync(path.join(VAULT, 'Yo', 'Perfil.md'), 'utf8').replace(/^---[\s\S]*?\n---\s*/, '').trim();
+    return t.length > limite ? t.slice(0, limite) + '…' : t;
+  } catch { return ''; }
 }
 
 // "Si no está en el vault, no pasó": cada intercambio queda registrado
@@ -292,6 +311,9 @@ const MEMORIA_SYSTEM = `Eres la memoria de VISIÓN. Recibes conversaciones recie
   `cultura general y lo que Visión solo explicó sin que Daniel aportara nada suyo. Antes de escribir lee ` +
   `.claude/skills/memoria/SKILL.md (dónde va cada cosa) y la nota destino; agrega con su formato, enlaza con [[ ]], nunca ` +
   `borres ni reescribas, y no dupliques lo que ya está. No edites Visión/Conversaciones ni Visión/Memoria.md. ` +
+  // Yo/Perfil.md se le da a Visión al empezar cada sesión: lo estable y útil de Daniel va también ahí, corto
+  `Si aprendes algo estable de Daniel que Visión debería tener siempre presente (gustos, rutina, personas cercanas, cómo ` +
+  `prefiere que le respondas, metas actuales), agrégalo además en una línea en la sección que corresponda de Yo/Perfil.md. ` +
   `Responde al final SOLO una línea JSON: {"guardado":[{"nota":"ruta/de/la nota.md","que":"lo que guardaste, en una frase"}]} ` +
   `o {"guardado":[]} si no había nada que valiera la pena.`;
 let memoriaPendiente = (() => { try { return JSON.parse(fs.readFileSync(MEMORIA_PENDIENTE, 'utf8')); } catch { return []; } })();

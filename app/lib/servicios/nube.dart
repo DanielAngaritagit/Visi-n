@@ -125,6 +125,37 @@ class Nube {
   // «Anota que…»
   static final _anotar = RegExp(r'^(?:anota|apunta|guarda|recuerda|recuerdame|apuntame|anotame)\b(?:\s+(?:que|esto|en mi cerebro|lo siguiente)\b)?\s*');
 
+  /// Los últimos turnos guardados en la nube (de las últimas 6 horas), en el formato de Gemini: user/model
+  /// alternados y empezando por user. Si falla, sin historial (la pregunta se responde igual).
+  static Future<List<Map<String, dynamic>>> _conversacionReciente({int max = 12}) async {
+    try {
+      final r = await http.get(Uri.parse('$nubeUrl/api/historial'), headers: Sesion.cabeceras).timeout(const Duration(seconds: 15));
+      if (r.statusCode != 200) return [];
+      final limite = DateTime.now().subtract(const Duration(hours: 6));
+      final items = (jsonDecode(utf8.decode(r.bodyBytes)) as List).cast<Map>().where((m) {
+        final f = DateTime.tryParse('${m['creada']}');
+        return f != null && f.isAfter(limite) && '${m['texto'] ?? ''}'.trim().isNotEmpty;
+      }).toList();
+      final turnos = <Map<String, dynamic>>[];
+      for (final m in items.skip(items.length > max ? items.length - max : 0)) {
+        final rol = m['rol'] == 'user' ? 'user' : 'model';
+        var t = '${m['texto']}'.trim();
+        if (t.length > 800) t = '${t.substring(0, 800)}…';
+        if (turnos.isNotEmpty && turnos.last['role'] == rol) {
+          (turnos.last['parts'] as List).add({'text': t}); // dos seguidos del mismo: se juntan
+        } else {
+          turnos.add({'role': rol, 'parts': [{'text': t}]});
+        }
+      }
+      while (turnos.isNotEmpty && turnos.first['role'] != 'user') { turnos.removeAt(0); }
+      // Debe terminar en la respuesta de Visión (lo siguiente es tu pregunta)
+      if (turnos.isNotEmpty && turnos.last['role'] == 'user') turnos.removeLast();
+      return turnos;
+    } catch (_) {
+      return [];
+    }
+  }
+
   /// Con el PC apagado: «anota que…» queda en espera (el agente lo escribe en tu cerebro al volver) y las
   /// preguntas las responde Gemini con la copia del Segundo Cerebro en Neon. Devuelve (respuesta, origen).
   static Future<(String, String)> preguntarCerebro(String texto, String normalizado) async {
@@ -135,15 +166,20 @@ class Nube {
       if (r.statusCode != 200) throw Exception('No pude guardar la anotación.');
       return ('Anotado: «${nota.isEmpty ? texto : nota}». Tu PC está apagado; quedará en tu cerebro (Visión/Capturas) en cuanto lo enciendas.', 'Cerebro · en espera');
     }
-    final c = await http.get(Uri.parse('$nubeUrl/api/cerebro/contexto?q=${Uri.encodeQueryComponent(texto)}'), headers: Sesion.cabeceras)
-        .timeout(const Duration(seconds: 20));
+    final (c, previos) = await (
+      http.get(Uri.parse('$nubeUrl/api/cerebro/contexto?q=${Uri.encodeQueryComponent(texto)}'), headers: Sesion.cabeceras)
+          .timeout(const Duration(seconds: 20)),
+      _conversacionReciente(),
+    ).wait;
     final notas = c.statusCode == 200 ? (jsonDecode(utf8.decode(c.bodyBytes))['notas'] as List? ?? []) : [];
     final ahora = DateFormat("EEEE d 'de' MMMM 'de' y, h:mm a", 'es').format(DateTime.now());
     final sistema = 'Responde como VISIÓN, en español, breve: empieza con 1 o 2 frases que resuman (se leen en voz alta). '
         'Las horas en formato de 12 horas. Fecha y hora actual: $ahora. '
         'El PC de Daniel está apagado y respondes tú con una copia de su Segundo Cerebro (estas notas): analiza y aconseja '
         'a partir de ellas, di de qué nota sale cada dato y, si algo no está, dilo; para lo demás puedes buscar en Google. '
-        'No puedes editar las notas (si te pide anotar algo, que diga «anota que…»).\n\n'
+        'No puedes editar las notas (si te pide anotar algo, que diga «anota que…»). '
+        'Los mensajes anteriores son la conversación reciente con Daniel (en cualquiera de sus dispositivos): úsala para '
+        'entender preguntas de seguimiento («¿y eso?», «¿cuánto cuesta?») y lo que ya hablaron.\n\n'
         '${notas.map((n) => '=== ${n['ruta']} ===\n${n['contenido']}').join('\n\n')}';
     final r = await http
         .post(Uri.parse('$nubeUrl/api/gemini'),
@@ -152,7 +188,10 @@ class Nube {
               'model': 'gemini-3.8-flash',
               'body': {
                 'systemInstruction': {'parts': [{'text': sistema}]},
-                'contents': [{'role': 'user', 'parts': [{'text': texto}]}],
+                'contents': [
+                  ...previos,
+                  {'role': 'user', 'parts': [{'text': texto}]}
+                ],
                 'tools': [{'google_search': {}}],
               }
             }))
