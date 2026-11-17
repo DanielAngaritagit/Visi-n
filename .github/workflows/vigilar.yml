@@ -1,0 +1,27 @@
+# Vigilancia: de día, cada ~3 horas, despierta a Visión en Render para revisar juegos gratis nuevos, rebajas de
+# los juegos que vigilas y fallos de GitHub Actions / Render, y avisarte al celular. De noche no corre (no molesta).
+# Usa el mismo secreto CRON_TOKEN que el resumen del día. También se puede lanzar a mano (Run workflow).
+name: Vigilancia
+
+on:
+  schedule:
+    - cron: '30 13,16,19,22,1 * * *' # 8:30 a. m., 11:30 a. m., 2:30 p. m., 5:30 p. m. y 8:30 p. m. en Colombia
+  workflow_dispatch:
+
+jobs:
+  vigilar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Revisar y avisar al celular
+        env:
+          CRON_TOKEN: ${{ secrets.CRON_TOKEN }}
+        run: |
+          if [ -z "$CRON_TOKEN" ]; then echo "Falta el secreto CRON_TOKEN en el repositorio."; exit 1; fi
+          # Render puede tardar ~1 minuto en despertar: hasta 3 intentos
+          for intento in 1 2 3; do
+            respuesta=$(curl -s -m 120 -w '\n%{http_code}' -X POST -H "Authorization: Bearer $CRON_TOKEN" https://vision-rs2t.onrender.com/api/cron/vigilar) && \
+            codigo=$(echo "$respuesta" | tail -n1) && echo "$respuesta" | head -n -1
+            if [ "$codigo" = "200" ]; then exit 0; fi
+            echo "Intento $intento: respuesta $codigo"; sleep 20
+          done
+          exit 1

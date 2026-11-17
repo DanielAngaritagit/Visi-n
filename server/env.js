@@ -21,6 +21,9 @@ const env = {
   FIREBASE_SERVICE_ACCOUNT: process.env.FIREBASE_SERVICE_ACCOUNT || '',
   // Clave del aviso diario de GitHub Actions (resumen de las 7 a. m.): solo sirve para eso
   CRON_TOKEN: (process.env.CRON_TOKEN || '').trim(), // (sin espacios ni saltos de línea que se cuelen al pegarla)
+  // Opcionales, para avisarte si algo falla: token de GitHub (solo lectura de Actions) y clave de la API de Render
+  GITHUB_TOKEN: (process.env.GITHUB_TOKEN || '').trim(),
+  RENDER_API_KEY: (process.env.RENDER_API_KEY || '').trim(),
   // ID del cliente OAuth «App de escritorio» (la app de Windows inicia sesión con él; Android usa el web)
   GOOGLE_DESKTOP_CLIENT_ID: process.env.GOOGLE_DESKTOP_CLIENT_ID || '',
   // Solo este correo puede entrar (en minúsculas)

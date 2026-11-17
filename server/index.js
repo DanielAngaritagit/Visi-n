@@ -13,6 +13,7 @@ const servicios = require('./servicios');
 const google = require('./google');
 const push = require('./push');
 const resumen = require('./resumen');
+const vigilancia = require('./vigilancia');
 const crypto = require('crypto');
 
 const ROOT = path.join(__dirname, '..');
@@ -152,13 +153,28 @@ async function api(req, res, pathname) {
   }
   // Resumen del día de las 7 a. m.: GitHub Actions despierta a Render y llega como notificación al celular.
   // CRON_TOKEN solo sirve para esto (aunque se filtrara, no da acceso a nada más)
-  if (pathname === '/api/cron/resumen' && req.method === 'POST') {
+  const cronOk = () => {
     const dado = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer /, '').trim());
     const esperado = Buffer.from(env.CRON_TOKEN);
-    if (env.CRON_TOKEN.length < 32 || dado.length !== esperado.length || !crypto.timingSafeEqual(dado, esperado)) return json(res, 401, { error: 'Token no válido.' });
+    return env.CRON_TOKEN.length >= 32 && dado.length === esperado.length && crypto.timingSafeEqual(dado, esperado);
+  };
+  if (pathname === '/api/cron/resumen' && req.method === 'POST') {
+    if (!cronOk()) return json(res, 401, { error: 'Token no válido.' });
     const r = await resumen.armar(env.ALLOWED_EMAIL);
     const enviados = await push.enviar(env.ALLOWED_EMAIL, { titulo: r.titulo, texto: r.corto || r.dice, datos: { accion: 'resumen' } });
     return json(res, 200, { enviados, motivo: push.motivo() });
+  }
+  // Vigilancia (cada ~3 horas de día): juegos gratis nuevos, rebajas de los juegos que vigilas y fallos de GitHub/Render
+  if (pathname === '/api/cron/vigilar' && req.method === 'POST') {
+    if (!cronOk()) return json(res, 401, { error: 'Token no válido.' });
+    const r = await vigilancia.revisar(env.ALLOWED_EMAIL, aviso => push.enviar(env.ALLOWED_EMAIL, aviso));
+    return json(res, 200, { ...r, motivo: push.motivo() });
+  }
+  // «¿Qué juegos gratis hay?», «avísame cuando X baje de precio»… desde la Visión local (mismo token del agente)
+  if (pathname === '/api/agente/juegos' && req.method === 'POST') {
+    if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
+    const { texto } = await readJson(req, 8 * 1024);
+    return json(res, 200, await vigilancia.orden(env.ALLOWED_EMAIL, String(texto || '').slice(0, 300)));
   }
   if (pathname === '/api/agente/resumen' && req.method === 'POST') {
     if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
@@ -220,6 +236,10 @@ async function api(req, res, pathname) {
     const q = new URL(req.url, 'http://localhost').searchParams;
     return json(res, 200, await resumen.armar(email, { lat: q.get('lat'), lon: q.get('lon') }));
   }
+  if (pathname === '/api/juegos' && req.method === 'POST') {
+    const { texto } = await readJson(req, 8 * 1024);
+    return json(res, 200, await vigilancia.orden(email, String(texto || '').slice(0, 300)));
+  }
   if (pathname === '/api/musica' && req.method === 'POST') return json(res, 200, await musica(email, await readJson(req, 8 * 1024)));
   if (pathname === '/api/contacto' && req.method === 'POST') return json(res, 200, await contacto(email, await readJson(req, 8 * 1024)));
   if (pathname === '/api/recordatorio' && req.method === 'POST') {
@@ -254,7 +274,7 @@ async function api(req, res, pathname) {
   }
 
   if (pathname === '/api/gemini' && req.method === 'POST') {
-    const { model, body } = await readJson(req, 300 * 1024);
+    const { model, body } = await readJson(req, 6 * 1024 * 1024); // con espacio para una foto («¿qué es esto?»)
     const r = await servicios.gemini(model, body);
     return json(res, r.status, r.data);
   }

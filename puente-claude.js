@@ -181,7 +181,8 @@ function askOneShot(prompt, onDelta) {
 function buildPrompt({ message, context, research, history, deep }) {
   let prompt = `[${new Date().toLocaleString('es', { hour12: true })}]\n`;
   if (deep && history?.length > 1) {
-    prompt += `Conversación hasta ahora:\n\n${history.map(m => `${m.role === 'user' ? 'Usuario' : 'Visión'}: ${m.text}`).join('\n\n')}\n\nResponde al último mensaje del usuario.`;
+    if (message?.startsWith('[Captura')) prompt += message.split('\n')[0] + '\n\n'; // la captura de pantalla recién tomada
+    prompt +=`Conversación hasta ahora:\n\n${history.map(m => `${m.role === 'user' ? 'Usuario' : 'Visión'}: ${m.text}`).join('\n\n')}\n\nResponde al último mensaje del usuario.`;
   } else if (deep) {
     // Claude aparte, sin memoria: quién es Daniel y lo último que hablaron (p. ej. desde el celular, que no manda historial)
     const perfil = perfilDeDaniel(), recientes = conversacionesRecientes(6, 3000);
@@ -849,6 +850,29 @@ function bibliotecaEnPantalla() {
 iniciarMando();
 process.on('exit', () => mando?.kill());
 
+// Captura de todas las pantallas en un .png
+async function capturarPantalla(archivo) {
+  const dir = path.dirname(archivo);
+  await powershell(`New-Item -ItemType Directory -Force '${dir.replace(/'/g, "''")}' | Out-Null; Add-Type -AssemblyName System.Windows.Forms, System.Drawing; ` +
+    `$b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height; ` +
+    `$g = [System.Drawing.Graphics]::FromImage($img); $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $img.Size); $img.Save('${archivo.replace(/'/g, "''")}'); $g.Dispose(); $img.Dispose()`);
+  if (!fs.existsSync(archivo)) throw new Error('No pude guardar la captura.');
+  return archivo;
+}
+
+// «¿Qué hay en mi pantalla?», «ayúdame con este error en pantalla», «tradúceme lo que estoy viendo»: Claude
+// recibe una captura recién tomada (en una carpeta oculta del cerebro, que no se sube a la nube y se sobrescribe)
+const PANTALLA_RX = /\b(pantalla|lo que (estoy viendo|tengo abierto|veo)|mira (esto|mi pc|lo que tengo))\b/;
+const PANTALLA_NO = /\b(brillo|apaga|enciende|compr\w*|precio|recomienda\w*|cual|mejor|cuanto cuesta|tamano|pulgadas|resolucion de)\b/;
+const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const quierePantalla = m => { const s = norm(m); return PANTALLA_RX.test(s) && !PANTALLA_NO.test(s); };
+async function conPantalla(message) {
+  const rel = '.vision/pantalla.png';
+  await capturarPantalla(path.join(VAULT, rel));
+  return `[Captura de la pantalla del PC de Daniel tomada en este momento: ${rel}. Ábrela con Read y responde a partir de lo ` +
+    `que ves. Si una ventana de Visión tapa algo, ignórala y céntrate en lo demás.]\n${message}`;
+}
+
 /* ---------- Control del PC: apagar, reiniciar, suspender, bloquear, brillo, capturas y limpieza ----------
    Lo que borra algo o puede hacer perder trabajo (apagar o reiniciar ya, vaciar la papelera, borrar los
    temporales) exige confirmado: true; sin él responde {confirmar} con la pregunta que Visión debe hacerte. La regla
@@ -885,12 +909,8 @@ async function sistema({ accion, minutos, nivel, cambio, confirmado }) {
       return { dice: `Brillo al ${nuevo} %.` };
     }
     case 'captura': {
-      const dir = path.join(os.homedir(), 'Pictures', 'Capturas');
-      const archivo = path.join(dir, `Visión ${new Date().toLocaleString('sv').replace(/:/g, '.')}.png`);
-      await powershell(`New-Item -ItemType Directory -Force '${dir.replace(/'/g, "''")}' | Out-Null; Add-Type -AssemblyName System.Windows.Forms, System.Drawing; ` +
-        `$b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height; ` +
-        `$g = [System.Drawing.Graphics]::FromImage($img); $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $img.Size); $img.Save('${archivo.replace(/'/g, "''")}'); $g.Dispose(); $img.Dispose()`);
-      if (!fs.existsSync(archivo)) throw new Error('No pude guardar la captura.');
+      const archivo = path.join(os.homedir(), 'Pictures', 'Capturas', `Visión ${new Date().toLocaleString('sv').replace(/:/g, '.')}.png`);
+      await capturarPantalla(archivo);
       return { dice: `Listo, guardé la captura en Imágenes, Capturas.`, archivo };
     }
     case 'papelera': await powershell('Clear-RecycleBin -Force -ErrorAction SilentlyContinue'); return { dice: 'Vacié la papelera de reciclaje.' };
@@ -1122,6 +1142,11 @@ http.createServer(async (req, res) => {
       const datos = await readBody(req);
       return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente' + req.url, datos).catch(e => ({ dice: e.message }))));
     }
+    // Juegos gratis y precios de juegos desde la Visión local: los vigila la nube (avisa al celular)
+    if (req.method === 'POST' && req.url === '/juegos') {
+      const { texto } = await readBody(req);
+      return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente/juegos', { texto }).catch(e => ({ dice: e.message }))));
+    }
     // «Buenos días, Visión» desde la Visión local: lo arma la nube (allí están Calendar, Tasks y la copia del cerebro)
     if (req.method === 'POST' && req.url === '/resumen') {
       const { lat, lon } = await readBody(req); // dónde estás (para el clima), si el navegador lo dio
@@ -1204,8 +1229,10 @@ http.createServer(async (req, res) => {
       res.flushHeaders();
       const send = o => res.write(JSON.stringify(o) + '\n');
       try {
+        let message = String(body.message || '');
+        if (quierePantalla(message)) message = await conPantalla(message).catch(() => message);
         const text = await askClaude({
-          message: String(body.message || ''), context: body.context ? String(body.context) : '',
+          message, context: body.context ? String(body.context) : '',
           research: body.research ? String(body.research) : '', history: body.history, deep: !!body.deep
         }, send);
         send({ done: true, text });

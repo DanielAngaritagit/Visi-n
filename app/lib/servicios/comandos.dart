@@ -167,6 +167,9 @@ class Comandos {
       return Nube.resumen();
     }
 
+    // Juegos gratis y precios («avísame cuando X baje de precio»): antes que los recordatorios, que también usan «avísame»
+    if (_juegosNube.hasMatch(s)) return '${(await Nube.juegos(texto))['dice'] ?? 'Listo.'}';
+
     // Recordatorios (Google Calendar), tareas (Google Tasks), alarmas y temporizadores (Reloj del celular)
     if (_recordatorio.hasMatch(s) && !_pregunta.hasMatch(s)) {
       final r = await Nube.recordatorio(texto);
@@ -450,7 +453,9 @@ class Comandos {
   // confirma el motor: responde {confirmar} y Visión pregunta antes de hacerlo (igual que la web).
   static (Map<String, dynamic>, DateTime)? _confirmacion;
   // «Recuérdame…», «agrega a mis tareas…», «pon una alarma…», «temporizador de…» (igual que la web)
-  static final _recordatorio = RegExp(r'\b(recordatorios?|recuerdame|recordame|acuerdame|recordarme|agendame|alarma|despiertame|despertador|temporizador|cuenta regresiva|mis tareas|nueva tarea|una tarea|a tareas|no me dejes olvidar|que no se me olvide)\b|^agenda\b|^avisame (en|a las|manana|el|cuando)\b|\b(anota|apunta|pon|agrega|anade) (en|a) (mi |el )?(calendario|agenda)\b');
+  static final _juegosNube = RegExp(r'\b(juegos? gratis|regalan|regalando|en oferta|baje de precio|bajen de precio|tenga descuento|'
+      r'vigila(r|ndo|s)? (el )?precio|alertas? de precio|deja de vigilar|ya no vigiles|estas vigilando|que vigilas|ofertas de)\b');
+  static final _recordatorio =RegExp(r'\b(recordatorios?|recuerdame|recordame|acuerdame|recordarme|agendame|alarma|despiertame|despertador|temporizador|cuenta regresiva|mis tareas|nueva tarea|una tarea|a tareas|no me dejes olvidar|que no se me olvide)\b|^agenda\b|^avisame (en|a las|manana|el|cuando)\b|\b(anota|apunta|pon|agrega|anade) (en|a) (mi |el )?(calendario|agenda)\b');
   // Las preguntas («¿qué recordatorios tengo?») y lo de borrar van a Claude, que lee tu calendario
   static final _pregunta = RegExp(r'^(que|cuales|cuantos|cuantas|tengo|hay|muestrame|lista|dime|ver|revisa|lee|borra|elimina|quita|cancela)\b');
   static const _pc = r'(?:el |mi |la )?(?:pc|computador|computadora|equipo|portatil|laptop)';

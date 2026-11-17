@@ -90,6 +90,8 @@ class Nube {
   /// YouTube Music con tu cuenta ({accion, cancion?, playlist?, nombre?}) y tus contactos ({nombre}): {dice, url?, contacto?}
   static Future<Map<String, dynamic>> musica(Map<String, dynamic> datos) => _post('/api/musica', datos);
   static Future<Map<String, dynamic>> contacto(String nombre) => _post('/api/contacto', {'nombre': nombre});
+  /// Juegos gratis y precios de juegos (la nube los vigila y avisa): {dice}
+  static Future<Map<String, dynamic>> juegos(String texto) => _post('/api/juegos', {'texto': texto});
   static Future<Map<String, dynamic>> _post(String ruta, Map<String, dynamic> datos) async {
     if (!Sesion.activa) return {'dice': 'Inicia sesión con Google (menú ⋮) para usar esto.'};
     final r = await http.post(Uri.parse('$nubeUrl$ruta'), headers: Sesion.cabeceras, body: jsonEncode(datos)).timeout(const Duration(seconds: 60));
@@ -154,6 +156,42 @@ class Nube {
     } catch (_) {
       return [];
     }
+  }
+
+  /// «¿Qué es esto?» con una foto: la mira Gemini (gratis, multimodal). Devuelve el texto para leer en voz alta.
+  static Future<String> mirar(List<int> jpeg, String pregunta) async {
+    if (!Sesion.activa) return 'Inicia sesión con Google (menú ⋮) para que pueda mirar fotos.';
+    final ahora = DateFormat("EEEE d 'de' MMMM 'de' y, h:mm a", 'es').format(DateTime.now());
+    final sistema = 'Eres VISIÓN, el asistente de Daniel, y estás mirando una foto que te mandó desde el celular. Responde en '
+        'español; empieza con 1 o 2 frases que respondan lo que pregunta (se leen en voz alta) y después, solo si hace falta, el '
+        'detalle. Si hay texto en otro idioma y pide traducir, tradúcelo completo. Si son cuentas, facturas o precios, haz las '
+        'cuentas y muéstralas (pesos colombianos si no se ve otra moneda). Si es un error de software, explica la causa y cómo '
+        'arreglarlo. Si no se distingue bien algo, dilo en vez de inventar. Fecha y hora: $ahora.';
+    final r = await http
+        .post(Uri.parse('$nubeUrl/api/gemini'),
+            headers: Sesion.cabeceras,
+            body: jsonEncode({
+              'model': 'gemini-3.8-flash',
+              'body': {
+                'systemInstruction': {'parts': [{'text': sistema}]},
+                'contents': [
+                  {
+                    'role': 'user',
+                    'parts': [
+                      {'inline_data': {'mime_type': 'image/jpeg', 'data': base64Encode(jpeg)}},
+                      {'text': pregunta},
+                    ]
+                  }
+                ],
+                'tools': [{'google_search': {}}],
+              }
+            }))
+        .timeout(const Duration(seconds: 70)); // Render gratis puede estar despertando
+    final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map;
+    if (r.statusCode != 200) throw Exception(j['error']?['message'] ?? j['error'] ?? 'Gemini no pudo mirar la foto.');
+    final partes = (j['candidates']?[0]?['content']?['parts'] as List?) ?? [];
+    final t = partes.map((p) => p['text'] ?? '').join().trim();
+    return t.isEmpty ? 'No logré ver nada claro en la foto. ¿La tomas otra vez?' : t;
   }
 
   /// Con el PC apagado: «anota que…» queda en espera (el agente lo escribe en tu cerebro al volver) y las

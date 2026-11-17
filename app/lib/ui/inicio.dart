@@ -3,8 +3,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
@@ -26,7 +28,8 @@ class Mensaje {
   String texto;
   String? etiqueta;
   bool sistema;
-  Mensaje(this.texto, {this.mio = false, this.etiqueta, this.sistema = false});
+  final Uint8List? imagen; // la foto que mandaste («¿qué es esto?»)
+  Mensaje(this.texto, {this.mio = false, this.etiqueta, this.sistema = false, this.imagen});
 }
 
 class Inicio extends StatefulWidget {
@@ -49,6 +52,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
   Estado _estado = Estado.reposo;
   bool _motor = false, _ocupado = false, _profundo = false, _alArrancar = false, _escuchando = false, _despertador = false;
   String _host = '';
+  Uint8List? _foto; // foto lista para preguntar por ella
   List<Dispositivo> _dispositivos = [];
   final _subs = <StreamSubscription>[];
   Timer? _reloj;
@@ -215,6 +219,16 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       alAbrir ? _enviar('buenos días') : _sistema('${d['titulo']} — ${d['texto_aviso']}'); // con la app abierta, en la conversación
       return;
     }
+    // Vigilancia: juegos gratis nuevos (al tocarla, Visión dice cuáles hay) y rebajas o fallos (abre el enlace)
+    if (accion == 'gratis' && alAbrir) {
+      _enviar('qué juegos gratis hay');
+      return;
+    }
+    final enlace = '${d['url'] ?? ''}';
+    if (accion == 'url' && alAbrir && enlace.startsWith('https://')) {
+      launchUrl(Uri.parse(enlace), mode: LaunchMode.externalApplication);
+      return;
+    }
     if (accion == 'alarma' || accion == 'temporizador') {
       final datos = {
         'texto': d['texto'] ?? 'Visión',
@@ -268,11 +282,58 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       r'estrategia|informe|ensayo|paso a paso|a fondo|en profundidad|detallad[oa]|en detalle|pros y contras|ventajas y desventajas|'
       r'optimiza|corrige|depura|investiga|investigacion)\b');
 
+  // Cámara o galería; la foto queda lista y se manda con lo siguiente que escribas o digas
+  Future<void> _elegirFoto() async {
+    final origen = await showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: Tema.panel2,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: const Icon(Icons.photo_camera_outlined, color: Tema.acento), title: const Text('Tomar foto'),
+              onTap: () => Navigator.pop(c, ImageSource.camera)),
+          ListTile(leading: const Icon(Icons.photo_library_outlined, color: Tema.tenue), title: const Text('Elegir de la galería'),
+              onTap: () => Navigator.pop(c, ImageSource.gallery)),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+    if (origen == null) return;
+    try {
+      // Reducida (~1600 px, JPEG): se ve bien para leer texto y sube rápido por datos móviles
+      final f = await ImagePicker().pickImage(source: origen, maxWidth: 1600, maxHeight: 1600, imageQuality: 80);
+      if (f == null) return;
+      final bytes = await f.readAsBytes();
+      setState(() => _foto = bytes);
+      _sistema('📷 Foto lista. Pregúntame por ella (escribe o toca el micrófono), o toca enviar y te digo qué veo.');
+    } catch (e) {
+      _sistema('No pude abrir la ${origen == ImageSource.camera ? 'cámara' : 'galería'}: ${'$e'.replaceFirst('Exception: ', '')}');
+    }
+  }
+
+  Future<void> _preguntarPorFoto(Uint8List foto, String texto, String? etiqueta) async {
+    _agregar(Mensaje(texto.isEmpty ? '📷' : texto, mio: true, etiqueta: etiqueta, imagen: foto));
+    setState(() { _foto = null; _ocupado = true; _estado = Estado.pensando; });
+    final inicio = DateTime.now();
+    try {
+      final respuesta = await Nube.mirar(foto, texto.isEmpty ? '¿Qué ves en esta imagen? Dime lo importante.' : texto);
+      final segundos = DateTime.now().difference(inicio).inMilliseconds / 1000;
+      _agregar(Mensaje(respuesta, etiqueta: 'Gemini · foto · ${segundos.toStringAsFixed(1)} s'));
+      Voz.decir(respuesta);
+      Nube.guardarHistorial('📷 ${texto.isEmpty ? '(foto)' : texto}', respuesta, 'Gemini · foto');
+    } catch (e) {
+      _sistema('$e'.replaceFirst('Exception: ', ''));
+    } finally {
+      setState(() { _ocupado = false; if (!Voz.hablando) _estado = Estado.reposo; });
+    }
+  }
+
   Future<void> _enviar([String? t, String? etiqueta]) async {
     final texto = (t ?? _entrada.text).trim();
-    if (texto.isEmpty || _ocupado) return;
+    if ((texto.isEmpty && _foto == null) || _ocupado) return;
     _entrada.clear();
     await Voz.callar();
+    if (_foto != null) return _preguntarPorFoto(_foto!, texto, etiqueta);
     _agregar(Mensaje(texto, mio: true, etiqueta: etiqueta));
     setState(() { _ocupado = true; _estado = Estado.pensando; });
     final inicio = DateTime.now();
@@ -428,10 +489,31 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
               itemBuilder: (_, i) => _Burbuja(_mensajes[i]),
             ),
           ),
+          // Foto lista para preguntar por ella
+          if (_foto != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(color: Tema.panel2, border: Border.all(color: Tema.linea), borderRadius: BorderRadius.circular(10)),
+                child: Row(children: [
+                  ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.memory(_foto!, width: 48, height: 48, fit: BoxFit.cover)),
+                  const SizedBox(width: 10),
+                  const Expanded(child: Text('Foto lista: pregúntame por ella', style: TextStyle(color: Tema.tenue, fontSize: 13))),
+                  IconButton(tooltip: 'Quitar la foto', onPressed: () => setState(() => _foto = null), icon: const Icon(Icons.close_rounded, color: Tema.tenue)),
+                ]),
+              ),
+            ),
           // Entrada
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
             child: Row(children: [
+              if (_celular)
+                IconButton(
+                  tooltip: 'Mostrarme una foto',
+                  onPressed: _ocupado ? null : _elegirFoto,
+                  icon: Icon(Icons.photo_camera_outlined, color: _foto != null ? Tema.acento : Tema.tenue),
+                ),
               IconButton(
                 tooltip: _escuchando ? 'Escuchando… (toca para cortar)' : _celular ? 'Hablar' : 'Hablar (o la tecla Copilot)',
                 onPressed: _ocupado ? null : _escuchar,
@@ -489,6 +571,12 @@ class _Burbuja extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (m.imagen != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: ClipRRect(borderRadius: BorderRadius.circular(8),
+                  child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 220), child: Image.memory(m.imagen!, fit: BoxFit.contain))),
+            ),
           SelectableText(m.texto),
           if (m.etiqueta != null)
             Padding(

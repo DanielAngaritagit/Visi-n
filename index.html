@@ -1125,7 +1125,8 @@ async function contactoGoogle({ nombre, que }) {
 // «Recuérdame…», «agrega a mis tareas…», «pon una alarma…», «temporizador de…»
 // (cualquier forma de pedirlo: «haz un recordatorio…», «avísame en 10 minutos…», «no me dejes olvidar…»; las
 // preguntas como «¿qué recordatorios tengo?» van a Claude, que lee tu calendario)
-const RECORDATORIO_RX = /\b(recordatorios?|recuerdame|recordame|acuerdame|recordarme|agendame|alarma|despiertame|despertador|temporizador|cuenta regresiva|mis tareas|nueva tarea|una tarea|a tareas|no me dejes olvidar|que no se me olvide)\b|^agenda\b|^avisame (en|a las|manana|el|cuando)\b|\b(anota|apunta|pon|agrega|anade) (en|a) (mi |el )?(calendario|agenda)\b/;
+const JUEGOS_RX = /\b(juegos? gratis|regalan|regalando|en oferta|baje de precio|bajen de precio|tenga descuento|vigila(r|ndo|s)? (el )?precio|alertas? de precio|deja de vigilar|ya no vigiles|estas vigilando|que vigilas|ofertas de)\b/;
+const RECORDATORIO_RX =/\b(recordatorios?|recuerdame|recordame|acuerdame|recordarme|agendame|alarma|despiertame|despertador|temporizador|cuenta regresiva|mis tareas|nueva tarea|una tarea|a tareas|no me dejes olvidar|que no se me olvide)\b|^agenda\b|^avisame (en|a las|manana|el|cuando)\b|\b(anota|apunta|pon|agrega|anade) (en|a) (mi |el )?(calendario|agenda)\b/;
 const PREGUNTA_RX = /^(que|cuales|cuantos|cuantas|tengo|hay|muestrame|lista|dime|ver|revisa|lee|borra|elimina|quita|cancela)\b/;
 const NUBE = 'https://vision-rs2t.onrender.com'; // la Visión local conecta Google en la nube (allí vive el permiso)
 function sistemaPC(datos) {
@@ -1187,6 +1188,13 @@ function localCommand(t, retry = false) {
     return CLOUD
       ? fetch('/api/push/prueba', { method: 'POST' }).then(r => r.json()).then(r => r.dice)
       : bridgeUp ? post('/push-prueba', {}).then(r => r.dice) : needBridge;
+  }
+  // Juegos gratis y precios («avísame cuando X baje de precio»): antes que los recordatorios, que también usan «avísame»
+  if (JUEGOS_RX.test(s)) {
+    return CLOUD
+      ? fetch('/api/juegos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: t }), signal: AbortSignal.timeout(70000) })
+          .then(r => r.json()).then(r => r.dice || r.error, () => 'La nube tardó demasiado (estaba despertando). Vuelve a pedírmelo.')
+      : bridgeUp ? post('/juegos', { texto: t }).then(r => r.dice) : needBridge;
   }
   if (RECORDATORIO_RX.test(s) && !PREGUNTA_RX.test(s)) {
     // (Render gratis puede estar dormido: si tarda más de 70 s se avisa en vez de quedarse sin respuesta)
@@ -1388,9 +1396,11 @@ const HEAVY = /\b(analiza|analisis|compara|comparativa|redacta|escribe|elabora|d
 let deepMode = false, bridgeUp = false;
 // Preguntas sobre conversaciones anteriores: solo Claude puede buscarlas en Visión/Conversaciones
 const MEMORIA_RX = /\b(de que hablamos|que hablamos|que te dije|que me dijiste|te acuerdas|recuerdas (que|lo|cuando|de)|la (vez|conversacion) (pasada|anterior)|lo que hablamos|ultima conversacion)\b/;
+const PANTALLA_RX = /\b(que (hay|ves|sale|dice|aparece) en (mi|la|esta) pantalla|lo que (estoy viendo|tengo abierto)|mira (esto|mi pc|mi pantalla|lo que tengo)|(lee|revisa|analiza|explica|traduce|resume)(me)? (mi|la|esta|lo de la) pantalla|en (mi|la) pantalla)\b/;
 function route(t) {
   const s = norm(t);
-  if (SKILL.test(s) || MEMORIA_RX.test(s)) return 'motor';
+  // «¿Qué hay en mi pantalla?»: el motor del PC toma una captura y se la da a Claude
+  if (SKILL.test(s) || MEMORIA_RX.test(s) || PANTALLA_RX.test(s)) return 'motor';
   if (deepMode || t.length > 240 || HEAVY.test(s)) return 'heavy';
   return 'quick';
 }
