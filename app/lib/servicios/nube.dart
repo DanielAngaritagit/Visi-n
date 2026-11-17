@@ -206,6 +206,16 @@ class Nube {
       if (r.statusCode != 200) throw Exception('No pude guardar la anotación.');
       return ('Anotado: «${nota.isEmpty ? texto : nota}». Tu PC está apagado; quedará en tu cerebro (Visión/Capturas) en cuanto lo enciendas.', 'Cerebro · en espera');
     }
+    // Claude en la nube (modo conversación, con tu suscripción); si no está configurado o falla, Gemini
+    try {
+      final r = await http
+          .post(Uri.parse('$nubeUrl/api/claude'), headers: Sesion.cabeceras, body: jsonEncode({'texto': texto}))
+          .timeout(const Duration(seconds: 170)); // Render puede estar despertando y Claude busca en la web
+      final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map;
+      if (r.statusCode == 200 && '${j['dice'] ?? ''}'.trim().isNotEmpty) {
+        return ('${j['dice']}', 'Claude · nube${(j['notas'] ?? 0) > 0 ? ' · ${j['notas']} notas' : ''}');
+      }
+    } catch (_) {}
     final (c, previos) = await (
       http.get(Uri.parse('$nubeUrl/api/cerebro/contexto?q=${Uri.encodeQueryComponent(texto)}'), headers: Sesion.cabeceras)
           .timeout(const Duration(seconds: 20)),

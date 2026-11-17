@@ -15,6 +15,7 @@ const push = require('./push');
 const resumen = require('./resumen');
 const vigilancia = require('./vigilancia');
 const noticias = require('./noticias');
+const claude = require('./claude');
 const crypto = require('crypto');
 
 const ROOT = path.join(__dirname, '..');
@@ -33,7 +34,7 @@ const SECURITY = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'same-origin',
-  'Permissions-Policy': 'microphone=(self), camera=(), geolocation=()'
+  'Permissions-Policy': 'microphone=(self), camera=(), geolocation=(self)' // ubicación: el clima del resumen del día
 };
 // Ajustes que se sincronizan entre dispositivos (las claves nunca se guardan aquí)
 const SETTINGS_KEYS = { name: 'string', provider: 'string', voice: 'string', handsfree: 'boolean', geminiModel: 'string' };
@@ -241,6 +242,16 @@ async function api(req, res, pathname) {
   if (pathname === '/api/resumen' && req.method === 'GET') {
     const q = new URL(req.url, 'http://localhost').searchParams;
     return json(res, 200, await resumen.armar(email, { lat: q.get('lat'), lon: q.get('lon') }));
+  }
+  // Claude con el PC apagado (modo conversación; si no está configurado, el cliente usa Gemini)
+  if (pathname === '/api/claude' && req.method === 'POST') {
+    const { texto, profundo } = await readJson(req, 16 * 1024);
+    if (typeof texto !== 'string' || !texto.trim()) return json(res, 400, { error: 'Falta la pregunta.' });
+    try {
+      return json(res, 200, await claude.preguntar(email, texto.trim().slice(0, 4000), { profundo: profundo === true }));
+    } catch (e) {
+      return json(res, e.status || 502, { error: e.message });
+    }
   }
   // Noticias solo de tus temas (trap argentino, rock, cine de ciencia ficción, videojuegos)
   if (pathname === '/api/noticias' && req.method === 'POST') {
