@@ -16,6 +16,7 @@ const resumen = require('./resumen');
 const vigilancia = require('./vigilancia');
 const noticias = require('./noticias');
 const claude = require('./claude');
+const correo = require('./correo');
 const crypto = require('crypto');
 
 const ROOT = path.join(__dirname, '..');
@@ -185,6 +186,11 @@ async function api(req, res, pathname) {
     const { texto } = await readJson(req, 8 * 1024);
     return json(res, 200, await noticias.orden(String(texto || '').slice(0, 300)));
   }
+  if (pathname === '/api/agente/correo' && req.method === 'POST') {
+    if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
+    const { texto } = await readJson(req, 8 * 1024);
+    return json(res, 200, await correo.orden(env.ALLOWED_EMAIL, String(texto || '').slice(0, 300)).catch(e => ({ dice: e.message })));
+  }
   if (pathname === '/api/agente/resumen' && req.method === 'POST') {
     if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
     const { lat, lon } = await readJson(req, 1024).catch(() => ({}));
@@ -254,6 +260,11 @@ async function api(req, res, pathname) {
     } catch (e) {
       return json(res, e.status || 502, { error: e.message });
     }
+  }
+  // Gmail y Drive (solo lectura): «¿tengo correos nuevos?», «busca el CV en mi Drive»…
+  if (pathname === '/api/correo' && req.method === 'POST') {
+    const { texto } = await readJson(req, 8 * 1024);
+    return json(res, 200, await correo.orden(email, String(texto || '').slice(0, 300)).catch(e => ({ dice: e.message })));
   }
   // Noticias solo de tus temas (trap argentino, rock, cine de ciencia ficción, videojuegos)
   if (pathname === '/api/noticias' && req.method === 'POST') {

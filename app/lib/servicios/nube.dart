@@ -92,6 +92,8 @@ class Nube {
   static Future<Map<String, dynamic>> contacto(String nombre) => _post('/api/contacto', {'nombre': nombre});
   /// Juegos gratis y precios de juegos (la nube los vigila y avisa): {dice}
   static Future<Map<String, dynamic>> juegos(String texto) => _post('/api/juegos', {'texto': texto});
+  /// Gmail y Drive, solo lectura: {dice, url?}
+  static Future<Map<String, dynamic>> correo(String texto) => _post('/api/correo', {'texto': texto});
   /// Noticias solo de tus temas: {dice}
   static Future<Map<String, dynamic>> noticias(String texto) => _post('/api/noticias', {'texto': texto});
   static Future<Map<String, dynamic>> _post(String ruta, Map<String, dynamic> datos) async {

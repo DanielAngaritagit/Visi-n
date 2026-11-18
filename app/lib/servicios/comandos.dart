@@ -171,6 +171,13 @@ class Comandos {
     // Noticias: solo de tus temas (trap argentino, rock, cine de ciencia ficción, videojuegos)
     if (_noticias.hasMatch(s)) return '${(await Nube.noticias(texto))['dice'] ?? 'No encontré noticias.'}';
     if (_juegosNube.hasMatch(s)) return '${(await Nube.juegos(texto))['dice'] ?? 'Listo.'}';
+    // Gmail y Drive (solo lectura): «¿tengo correos nuevos?», «abre mi CV de Drive»
+    if (_correo.hasMatch(s) && !_recordatorio.hasMatch(s)) { // «recuérdame responder el correo de…» es un recordatorio
+      final r = await Nube.correo(texto);
+      final url = '${r['url'] ?? ''}';
+      if (url.startsWith('https://')) await _abrir(url);
+      return '${r['dice'] ?? r['error'] ?? 'Listo.'}';
+    }
 
     // Recordatorios (Google Calendar), tareas (Google Tasks), alarmas y temporizadores (Reloj del celular)
     if (_recordatorio.hasMatch(s) && !_pregunta.hasMatch(s)) {
@@ -455,7 +462,9 @@ class Comandos {
   // confirma el motor: responde {confirmar} y Visión pregunta antes de hacerlo (igual que la web).
   static (Map<String, dynamic>, DateTime)? _confirmacion;
   // «Recuérdame…», «agrega a mis tareas…», «pon una alarma…», «temporizador de…» (igual que la web)
-  static final _noticias = RegExp(r'\b(noticias|novedades|titulares|que hay de nuevo (de|en|sobre))\b');
+  static final _correo = RegExp(r'\b(correos?|emails?|e mails?|gmail|bandeja de entrada|me (llego|ha llegado|escribio|escribieron|mandaron|enviaron)|'
+      r'(en|de|del) (mi )?drive|que (documentos?|archivos?) (edite|modifique|toque))\b');
+  static final _noticias =RegExp(r'\b(noticias|novedades|titulares|que hay de nuevo (de|en|sobre))\b');
   static final _juegosNube =RegExp(r'\b(juegos? gratis|regalan|regalando|en oferta|baje de precio|bajen de precio|tenga descuento|'
       r'vigila(r|ndo|s)? (el )?precio|alertas? de precio|deja de vigilar|ya no vigiles|estas vigilando|que vigilas|ofertas de)\b');
   static final _recordatorio =RegExp(r'\b(recordatorios?|recuerdame|recordame|acuerdame|recordarme|agendame|alarma|despiertame|despertador|temporizador|cuenta regresiva|mis tareas|nueva tarea|una tarea|a tareas|no me dejes olvidar|que no se me olvide)\b|^agenda\b|^avisame (en|a las|manana|el|cuando)\b|\b(anota|apunta|pon|agrega|anade) (en|a) (mi |el )?(calendario|agenda)\b');

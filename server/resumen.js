@@ -5,6 +5,7 @@
 const db = require('./db');
 const google = require('./google');
 const noticias = require('./noticias');
+const correo = require('./correo');
 
 const CIUDAD = { nombre: 'Bucaramanga', lat: 7.1193, lon: -73.1227 };
 const ZONA = 'America/Bogota';
@@ -125,13 +126,14 @@ async function armar(email, { lat, lon } = {}) {
     conTope(clima(lugar)),
     conectado ? conTope(eventos(email)) : Promise.reject(new Error('sin Google')),
     conectado ? conTope(tareas(email)) : Promise.reject(new Error('sin Google')),
+    conectado ? conTope(correo.paraResumen(email)) : Promise.reject(new Error('sin Google')),
     conTope(dolar(), 26000),
     conTope(pendiente()),
     conTope(noticias.titulares()) // solo de tus temas (trap, rock, cine, videojuegos)
   ]);
-  const [cl, ev, ta, do_, pe, no] = partes.map(p => (p.status === 'fulfilled' ? p.value : null));
-  for (const p of partes) if (p.status === 'rejected' && !/sin (Google|pendientes|dato)/.test(p.reason?.message)) console.error('Resumen del día:', p.reason?.message);
-  const cuerpo = [cl, ev, ta, do_, pe, no].filter(Boolean);
+  const [cl, ev, ta, co, do_, pe, no] = partes.map(p => (p.status === 'fulfilled' ? p.value : null));
+  for (const p of partes) if (p.status === 'rejected' && !/sin (Google|pendientes|dato)|falta tu permiso/.test(p.reason?.message)) console.error('Resumen del día:', p.reason?.message);
+  const cuerpo = [cl, ev, ta, co, do_, pe, no].filter(Boolean);
   const dice = `${saludo}, ${nombre}. Hoy es ${fecha}. ${cuerpo.join(' ')}` + (conectado ? '' : ' (Para ver tu agenda y tus tareas, di «conecta Google».)');
   // Notificación: lo esencial (clima, cuántos eventos y tareas)
   const corto = [cl?.replace(/; hoy.*$/, '.'), ev?.split(':')[0] + (ev?.includes(':') ? '.' : ''), ta?.split(';')[0] + (ta ? '.' : '')].filter(x => x && !x.startsWith('undefined')).join(' ');

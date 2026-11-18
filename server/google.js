@@ -10,7 +10,9 @@ const servicios = require('./servicios');
 
 const ZONA = 'America/Bogota';
 const SCOPES = 'openid email https://www.googleapis.com/auth/tasks https://www.googleapis.com/auth/calendar.events ' +
-  'https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/contacts.readonly';
+  'https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/contacts.readonly ' +
+  // Solo lectura: tus correos (resumen del día, «¿me llegó algo de…?») y el nombre/fecha de tus archivos de Drive
+  'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.metadata.readonly';
 const estados = new Map(); // state → {email, expira}: la vuelta de Google debe ser de quien la pidió
 const accesos = new Map(); // email → {token, expira}: el permiso corto (1 h) se reutiliza
 
@@ -60,7 +62,8 @@ async function callback({ code, state, error }, email, base) {
   await db.saveGoogleToken(email, cifrar(t.refresh_token));
   accesos.set(email, { token: t.access_token, expira: Date.now() + (t.expires_in - 60) * 1000 });
   // Google muestra casillas por permiso: si quedó alguna sin marcar, lo demás funciona, pero se avisa
-  const opcionales = { youtube: 'YouTube («me gusta» y playlists)', 'contacts.readonly': 'Contactos' };
+  const opcionales = { youtube: 'YouTube («me gusta» y playlists)', 'contacts.readonly': 'Contactos',
+    'gmail.readonly': 'Gmail (leer tus correos)', 'drive.metadata.readonly': 'Drive (buscar tus archivos)' };
   const sinMarcar = Object.entries(opcionales).filter(([s]) => !String(t.scope).split(' ').some(x => x.endsWith('/' + s))).map(([, n]) => n);
   if (sinMarcar.length) return `Conecté Calendar y Tasks, pero no marcaste: ${sinMarcar.join(' y ')}. Di «conecta Google» otra vez y marca todas las casillas.`;
   return null;

@@ -1143,7 +1143,7 @@ http.createServer(async (req, res) => {
       return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente' + req.url, datos).catch(e => ({ dice: e.message }))));
     }
     // Juegos gratis y precios de juegos desde la Visión local: los vigila la nube (avisa al celular)
-    if (req.method === 'POST' && (req.url === '/juegos' || req.url === '/noticias')) { // y noticias de tus temas
+    if (req.method === 'POST' && ['/juegos', '/noticias', '/correo'].includes(req.url)) { // noticias, Gmail y Drive
       const { texto } = await readBody(req);
       return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente' + req.url, { texto }).catch(e => ({ dice: e.message }))));
     }
