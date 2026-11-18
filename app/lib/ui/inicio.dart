@@ -300,8 +300,8 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     );
     if (origen == null) return;
     try {
-      // Reducida (~1600 px, JPEG): se ve bien para leer texto y sube rápido por datos móviles
-      final f = await ImagePicker().pickImage(source: origen, maxWidth: 1600, maxHeight: 1600, imageQuality: 80);
+      // Reducida (~1280 px, JPEG): todavía se lee bien el texto y sube y se procesa más rápido
+      final f = await ImagePicker().pickImage(source: origen, maxWidth: 1280, maxHeight: 1280, imageQuality: 72);
       if (f == null) return;
       final bytes = await f.readAsBytes();
       setState(() => _foto = bytes);
@@ -315,13 +315,19 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     _agregar(Mensaje(texto.isEmpty ? '📷' : texto, mio: true, etiqueta: etiqueta, imagen: foto));
     setState(() { _foto = null; _ocupado = true; _estado = Estado.pensando; });
     final inicio = DateTime.now();
+    final burbuja = Mensaje('👀 Mirando la foto…');
+    _agregar(burbuja); // para que se note que está trabajando
     try {
       final respuesta = await Nube.mirar(foto, texto.isEmpty ? '¿Qué ves en esta imagen? Dime lo importante.' : texto);
       final segundos = DateTime.now().difference(inicio).inMilliseconds / 1000;
-      _agregar(Mensaje(respuesta, etiqueta: 'Gemini · foto · ${segundos.toStringAsFixed(1)} s'));
+      setState(() {
+        burbuja.texto = respuesta;
+        burbuja.etiqueta = 'Gemini · foto · ${segundos.toStringAsFixed(1)} s';
+      });
       Voz.decir(respuesta);
       Nube.guardarHistorial('📷 ${texto.isEmpty ? '(foto)' : texto}', respuesta, 'Gemini · foto');
     } catch (e) {
+      setState(() => _mensajes.remove(burbuja));
       _sistema('$e'.replaceFirst('Exception: ', ''));
     } finally {
       setState(() { _ocupado = false; if (!Voz.hablando) _estado = Estado.reposo; });

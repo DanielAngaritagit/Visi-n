@@ -185,7 +185,7 @@ class Nube {
                     ]
                   }
                 ],
-                'tools': [{'google_search': {}}],
+                // Sin búsqueda en Google: para mirar una foto no hace falta y agrega varios segundos
               }
             }))
         .timeout(const Duration(seconds: 70)); // Render gratis puede estar despertando
