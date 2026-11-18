@@ -201,7 +201,7 @@ class Nube {
     for (var intento = 1;; intento++) {
       try {
         r = await http.post(Uri.parse('$nubeUrl/api/gemini'), headers: Sesion.cabeceras, body: cuerpo)
-            .timeout(const Duration(seconds: 70)); // Render gratis puede estar despertando
+            .timeout(const Duration(seconds: 100)); // Render gratis puede estar despertando y Gemini tarda con fotos
         if (r.statusCode != 502 && r.statusCode != 503) break; // 502/503: Render aún no está listo
       } on TimeoutException {
         throw Exception('La nube tardó demasiado en mirar la foto. Vuelve a intentarlo.');
@@ -211,8 +211,17 @@ class Nube {
       if (intento >= 3) break;
       await Future.delayed(Duration(seconds: 4 * intento));
     }
-    final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map;
-    if (r.statusCode != 200) throw Exception(j['error']?['message'] ?? j['error'] ?? 'Gemini no pudo mirar la foto.');
+    // El error puede venir como {error: {message}} (Google) o {error: "texto"} (Visión)
+    Map j;
+    try {
+      j = jsonDecode(utf8.decode(r.bodyBytes)) as Map;
+    } catch (_) {
+      throw Exception('La nube respondió algo inesperado (${r.statusCode}). Vuelve a intentarlo.');
+    }
+    if (r.statusCode != 200) {
+      final e = j['error'];
+      throw Exception(e is Map ? '${e['message'] ?? 'Gemini no pudo mirar la foto.'}' : '${e ?? 'Gemini no pudo mirar la foto (${r.statusCode}).'}');
+    }
     final partes = (j['candidates']?[0]?['content']?['parts'] as List?) ?? [];
     final t = partes.map((p) => p['text'] ?? '').join().trim();
     return t.isEmpty ? 'No logré ver nada claro en la foto. ¿La tomas otra vez?' : t;
@@ -269,7 +278,10 @@ class Nube {
             }))
         .timeout(const Duration(seconds: 40));
     final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map;
-    if (r.statusCode != 200) throw Exception(j['error']?['message'] ?? j['error'] ?? 'Gemini no respondió.');
+    if (r.statusCode != 200) {
+      final e = j['error']; // {message} de Google o texto de Visión
+      throw Exception(e is Map ? '${e['message'] ?? 'Gemini no respondió.'}' : '${e ?? 'Gemini no respondió.'}');
+    }
     final partes = (j['candidates']?[0]?['content']?['parts'] as List?) ?? [];
     final respuesta = partes.map((p) => p['text'] ?? '').join().trim();
     return (respuesta.isEmpty ? '…' : respuesta, 'Gemini · copia del cerebro (${notas.length} nota${notas.length == 1 ? '' : 's'})');

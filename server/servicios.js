@@ -9,13 +9,23 @@ async function gemini(model, body) {
   if (!/^gemini-[\w.-]{1,60}$/.test(String(model))) return { status: 400, data: { error: { message: 'Modelo no válido.' } } };
   const clean = {};
   for (const k of ['contents', 'systemInstruction', 'tools', 'generationConfig']) if (body?.[k] !== undefined) clean[k] = body[k];
-  const r = await fetch(`${GEMINI}/models/${model}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-    body: JSON.stringify(clean),
-    signal: AbortSignal.timeout(30000)
-  });
-  return { status: r.status, data: await r.json() };
+  // Con una foto Gemini puede tardar más: 75 s. Cualquier falla vuelve con el mismo formato de error de Google
+  // ({error: {message}}), para que la app y la web digan qué pasó en vez de «Error del servidor»
+  try {
+    const r = await fetch(`${GEMINI}/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+      body: JSON.stringify(clean),
+      signal: AbortSignal.timeout(75000)
+    });
+    const texto = await r.text();
+    try { return { status: r.status, data: JSON.parse(texto) }; }
+    catch { return { status: 502, data: { error: { message: `Gemini respondió algo inesperado (${r.status}).` } } }; }
+  } catch (e) {
+    console.error('Gemini:', e.message);
+    const tarde = /timeout|abort/i.test(e.name + e.message);
+    return { status: tarde ? 504 : 502, data: { error: { message: tarde ? 'Gemini tardó demasiado en responder. Vuelve a intentarlo.' : `No pude hablar con Gemini: ${e.message}` } } };
+  }
 }
 
 async function geminiModels() {
