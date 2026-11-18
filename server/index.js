@@ -51,9 +51,11 @@ const json = (res, status, data, headers = {}) =>
 
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
-    let body = '';
-    req.on('data', d => { body += d; if (body.length > limit) { reject(new Error('Petición demasiado grande.')); req.destroy(); } });
-    req.on('end', () => resolve(body));
+    // Si se pasa del límite deja de guardar, pero termina de recibir: así se puede responder con un error claro
+    // (cortar la conexión le llega al celular como «Connection reset by peer»)
+    let body = '', grande = false;
+    req.on('data', d => { if (grande) return; body += d; if (body.length > limit) { grande = true; body = ''; } });
+    req.on('end', () => (grande ? reject(new Error('Petición demasiado grande.')) : resolve(body)));
     req.on('error', reject);
   });
 }

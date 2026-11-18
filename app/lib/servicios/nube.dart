@@ -169,26 +169,37 @@ class Nube {
         'detalle. Si hay texto en otro idioma y pide traducir, tradúcelo completo. Si son cuentas, facturas o precios, haz las '
         'cuentas y muéstralas (pesos colombianos si no se ve otra moneda). Si es un error de software, explica la causa y cómo '
         'arreglarlo. Si no se distingue bien algo, dilo en vez de inventar. Fecha y hora: $ahora.';
-    final r = await http
-        .post(Uri.parse('$nubeUrl/api/gemini'),
-            headers: Sesion.cabeceras,
-            body: jsonEncode({
-              'model': 'gemini-3.8-flash',
-              'body': {
-                'systemInstruction': {'parts': [{'text': sistema}]},
-                'contents': [
-                  {
-                    'role': 'user',
-                    'parts': [
-                      {'inline_data': {'mime_type': 'image/jpeg', 'data': base64Encode(jpeg)}},
-                      {'text': pregunta},
-                    ]
-                  }
-                ],
-                // Sin búsqueda en Google: para mirar una foto no hace falta y agrega varios segundos
-              }
-            }))
-        .timeout(const Duration(seconds: 70)); // Render gratis puede estar despertando
+    final cuerpo = jsonEncode({
+      'model': 'gemini-3.8-flash',
+      'body': {
+        'systemInstruction': {'parts': [{'text': sistema}]},
+        'contents': [
+          {
+            'role': 'user',
+            'parts': [
+              {'inline_data': {'mime_type': 'image/jpeg', 'data': base64Encode(jpeg)}},
+              {'text': pregunta},
+            ]
+          }
+        ],
+        // Sin búsqueda en Google: para mirar una foto no hace falta y agrega varios segundos
+      }
+    });
+    // Si la conexión se corta (Render reiniciándose tras una actualización, o la señal del celular), se reintenta
+    late http.Response r;
+    for (var intento = 1;; intento++) {
+      try {
+        r = await http.post(Uri.parse('$nubeUrl/api/gemini'), headers: Sesion.cabeceras, body: cuerpo)
+            .timeout(const Duration(seconds: 70)); // Render gratis puede estar despertando
+        if (r.statusCode != 502 && r.statusCode != 503) break; // 502/503: Render aún no está listo
+      } on TimeoutException {
+        throw Exception('La nube tardó demasiado en mirar la foto. Vuelve a intentarlo.');
+      } catch (_) {
+        if (intento >= 3) throw Exception('No pude enviar la foto: se cortó la conexión con la nube. Revisa tu señal y vuelve a intentarlo.');
+      }
+      if (intento >= 3) break;
+      await Future.delayed(Duration(seconds: 4 * intento));
+    }
     final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map;
     if (r.statusCode != 200) throw Exception(j['error']?['message'] ?? j['error'] ?? 'Gemini no pudo mirar la foto.');
     final partes = (j['candidates']?[0]?['content']?['parts'] as List?) ?? [];
