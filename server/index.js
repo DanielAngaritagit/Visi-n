@@ -205,14 +205,29 @@ async function api(req, res, pathname) {
     return json(res, 200, { enviados, motivo: push.motivo() });
   }
 
-  const email = await auth.currentEmail(req);
-  if (!email) return json(res, 401, { error: 'Inicia sesión.' });
-
   // Google Calendar y Tasks: conectar una vez, recordatorios y tareas por voz
   // Siempre https en la nube (el proxy de Render puede no indicarlo bien); http solo para probar en el PC.
   // Debe coincidir letra por letra con la URI registrada en el cliente web de Google.
   const host = String(req.headers.host || '');
   const base = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) ? `http://${host}` : `https://${host}`;
+  // La vuelta de Google no necesita sesión: la identifica el «state» (aleatorio, de un solo uso, 10 min) que se
+  // creó para tu cuenta con sesión iniciada, y además se comprueba que Google haya dado el permiso con ese correo.
+  // Así funciona también desde el navegador del celular (que no tiene la sesión de la app).
+  if (pathname === '/api/google/callback' && req.method === 'GET') {
+    const q = Object.fromEntries(new URL(req.url, base).searchParams);
+    let r;
+    try { r = await google.callback(q, base); } catch (e) { r = { error: e.message, app: e.app }; }
+    const mensaje = r.error || r.aviso || 'ok';
+    if (!r.app) return send(res, 302, '', { Location: '/vision/?google=' + encodeURIComponent(mensaje) });
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const texto = mensaje === 'ok' ? '✅ Google conectado. Ya puedes volver a Visión.' : r.error ? `No pude conectar Google: ${esc(mensaje)}` : `⚠️ ${esc(mensaje)}`;
+    return send(res, 200, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Visión</title>` +
+      `<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#07050a;color:#ede6f7;font:1.1rem system-ui,sans-serif;padding:1.5rem;text-align:center">` +
+      `<p style="max-width:28rem;line-height:1.5">${texto}</p></body>`, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  }
+
+  const email = await auth.currentEmail(req);
+  if (!email) return json(res, 401, { error: 'Inicia sesión.' });
   if (pathname === '/api/google/estado' && req.method === 'GET') {
     return json(res, 200, { disponible: google.disponible(), conectado: await google.conectado(email) });
   }
@@ -220,14 +235,10 @@ async function api(req, res, pathname) {
     if (!google.disponible()) return send(res, 503, 'Falta GOOGLE_CLIENT_SECRET en Render.', { 'Content-Type': 'text/plain; charset=utf-8' });
     return send(res, 302, '', { Location: google.urlConexion(email, base) });
   }
-  if (pathname === '/api/google/callback' && req.method === 'GET') {
-    const q = Object.fromEntries(new URL(req.url, base).searchParams);
-    try {
-      const aviso = await google.callback(q, email, base); // null o «faltó marcar…»
-      return send(res, 302, '', { Location: '/vision/?google=' + encodeURIComponent(aviso || 'ok') });
-    } catch (e) {
-      return send(res, 302, '', { Location: '/vision/?google=' + encodeURIComponent(e.message) });
-    }
+  // La app del celular: pide el enlace de Google con su sesión y lo abre en el navegador
+  if (pathname === '/api/google/enlace' && req.method === 'POST') {
+    if (!google.disponible()) return json(res, 503, { error: 'Falta GOOGLE_CLIENT_SECRET en Render.' });
+    return json(res, 200, { url: google.urlConexion(email, base, { app: true }) });
   }
   if (pathname === '/api/google/desconectar' && req.method === 'POST') {
     await google.desconectar(email);

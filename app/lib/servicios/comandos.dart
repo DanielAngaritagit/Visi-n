@@ -162,6 +162,16 @@ class Comandos {
       if (RegExp(r'^(no|cancela|cancelalo|mejor no|no gracias|deja asi|olvidalo)$').hasMatch(s)) return 'Listo, no hice nada.';
     }
 
+    // «Conecta Google»: el permiso de Calendar, Tasks, YouTube, Contactos, Gmail y Drive (vive en la nube y sirve
+    // para todos tus dispositivos). Se abre el navegador del celular; al terminar, vuelves a Visión.
+    if (RegExp(r'^(conecta(te|me)?|conectar(me|te)?|vincula(te|me)?|vincular|enlaza|autoriza) (a |con |mi |la )*(cuenta de )?'
+            r'(google|gmail|google drive|drive|google calendar|calendar|calendario|google tasks|tareas de google)$')
+        .hasMatch(s)) {
+      final url = await Nube.enlaceGoogle();
+      await _abrir(url);
+      return 'Abrí Google en el navegador: elige tu cuenta y marca todas las casillas. Cuando diga «Google conectado», vuelve aquí.';
+    }
+
     // «Buenos días, Visión»: clima, eventos de hoy, tareas, dólar y el pendiente más urgente
     if (RegExp(r'^(buenos dias|buen dia|resumen del dia|mi resumen del dia|como esta mi dia|que tengo (para )?hoy|que hay para hoy)( vision)?$').hasMatch(s)) {
       return Nube.resumen();

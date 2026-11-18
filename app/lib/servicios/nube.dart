@@ -92,6 +92,15 @@ class Nube {
   static Future<Map<String, dynamic>> contacto(String nombre) => _post('/api/contacto', {'nombre': nombre});
   /// Juegos gratis y precios de juegos (la nube los vigila y avisa): {dice}
   static Future<Map<String, dynamic>> juegos(String texto) => _post('/api/juegos', {'texto': texto});
+  /// Enlace para dar el permiso de Google (se abre en el navegador; vale 10 minutos y una sola vez)
+  static Future<String> enlaceGoogle() async {
+    if (!Sesion.activa) throw Exception('Inicia sesión con Google (menú ⋮) primero.');
+    final r = await http.post(Uri.parse('$nubeUrl/api/google/enlace'), headers: Sesion.cabeceras).timeout(const Duration(seconds: 60));
+    final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map;
+    if (r.statusCode != 200 || '${j['url'] ?? ''}'.isEmpty) throw Exception(j['error'] ?? 'No pude preparar la conexión con Google.');
+    return '${j['url']}';
+  }
+
   /// Gmail y Drive, solo lectura: {dice, url?}
   static Future<Map<String, dynamic>> correo(String texto) => _post('/api/correo', {'texto': texto});
   /// Noticias solo de tus temas: {dice}

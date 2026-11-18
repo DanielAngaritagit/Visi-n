@@ -33,20 +33,32 @@ function descifrar(b64) {
 }
 
 /* ---------- Conectar (una vez) ---------- */
-function urlConexion(email, base) {
+// app: la pidió la app del celular (al volver se muestra «ya puedes volver a Visión» en vez de la web)
+function urlConexion(email, base, { app = false } = {}) {
   const state = crypto.randomBytes(24).toString('base64url');
-  estados.set(state, { email, expira: Date.now() + 10 * 60000 });
+  estados.set(state, { email, app, expira: Date.now() + 10 * 60000 });
   return 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
     client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(base), response_type: 'code', scope: SCOPES,
     access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', login_hint: email, state
   });
 }
 
-async function callback({ code, state, error }, email, base) {
-  const e = estados.get(state);
-  estados.delete(state);
+// La cuenta sale del state (creado con tu sesión iniciada, aleatorio y de un solo uso): no hace falta sesión aquí.
+// Devuelve {aviso (null o «faltó marcar…»), app}; los errores llevan .app para mostrarlos en el lugar correcto.
+async function callback(q, base) {
+  const e = estados.get(String(q.state || ''));
+  estados.delete(String(q.state || ''));
+  try {
+    if (!e || e.expira < Date.now()) throw new Error('La conexión caducó; vuelve a decir «conecta Google».');
+    return { aviso: await completar(q, e.email, base), app: e.app };
+  } catch (err) {
+    err.app = e?.app;
+    throw err;
+  }
+}
+
+async function completar({ code, error }, email, base) {
   if (error) throw new Error(error === 'access_denied' ? 'No diste el permiso.' : error);
-  if (!e || e.expira < Date.now() || e.email !== email) throw new Error('La conexión caducó o no es tuya; vuelve a intentarlo.');
   const r = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: redirectUri(base), grant_type: 'authorization_code' }),

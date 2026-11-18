@@ -1139,7 +1139,9 @@ async function contactoGoogle({ nombre, que }) {
 // «Recuérdame…», «agrega a mis tareas…», «pon una alarma…», «temporizador de…»
 // (cualquier forma de pedirlo: «haz un recordatorio…», «avísame en 10 minutos…», «no me dejes olvidar…»; las
 // preguntas como «¿qué recordatorios tengo?» van a Claude, que lee tu calendario)
-const CORREO_RX = /\b(correos?|emails?|e mails?|gmail|bandeja de entrada|me (llego|ha llegado|escribio|escribieron|mandaron|enviaron)|(en|de|del) (mi )?drive|que (documentos?|archivos?) (edite|modifique|toque))\b/;
+// «Conecta Google», «conéctate a Google», «vincula mi cuenta de Google», «conecta mi Gmail»…
+const CONECTA_GOOGLE_RX = /^(conecta(te|me)?|conectar(me|te)?|vincula(te|me)?|vincular|enlaza|autoriza) (a |con |mi |la )*(cuenta de )?(google|gmail|google drive|drive|google calendar|calendar|calendario|google tasks|tareas de google)$/;
+const CORREO_RX =/\b(correos?|emails?|e mails?|gmail|bandeja de entrada|me (llego|ha llegado|escribio|escribieron|mandaron|enviaron)|(en|de|del) (mi )?drive|que (documentos?|archivos?) (edite|modifique|toque))\b/;
 const NOTICIAS_RX =/\b(noticias|novedades|titulares|que hay de nuevo (de|en|sobre))\b/;
 const JUEGOS_RX =/\b(juegos? gratis|regalan|regalando|en oferta|baje de precio|bajen de precio|tenga descuento|vigila(r|ndo|s)? (el )?precio|alertas? de precio|deja de vigilar|ya no vigiles|estas vigilando|que vigilas|ofertas de)\b/;
 const RECORDATORIO_RX =/\b(recordatorios?|recuerdame|recordame|acuerdame|recordarme|agendame|alarma|despiertame|despertador|temporizador|cuenta regresiva|mis tareas|nueva tarea|una tarea|a tareas|no me dejes olvidar|que no se me olvide)\b|^agenda\b|^avisame (en|a las|manana|el|cuando)\b|\b(anota|apunta|pon|agrega|anade) (en|a) (mi |el )?(calendario|agenda)\b/;
@@ -1187,7 +1189,7 @@ function localCommand(t, retry = false) {
   confirmacion = null;
 
   // Recordatorios (Google Calendar), tareas (Google Tasks), alarmas y temporizadores (Reloj del celular)
-  if (/^(conecta|conectar|vincula|vincular) (con )?(google|google calendar|calendar|google tasks|tareas de google|mi calendario)$/.test(s)) {
+  if (CONECTA_GOOGLE_RX.test(s)) {
     window.open(CLOUD ? '/api/google/conectar' : NUBE + '/api/google/conectar', '_blank');
     return 'Abrí la página de Google: elige tu cuenta y acepta los permisos de Calendar y Tasks. Si dice «Google no verificó esta app», entra por Avanzado.';
   }
