@@ -171,47 +171,24 @@ class Nube {
     }
   }
 
-  /// «¿Qué es esto?» con una foto: la mira Gemini (gratis, multimodal). Devuelve el texto para leer en voz alta.
-  static Future<String> mirar(List<int> jpeg, String pregunta) async {
-    if (!Sesion.activa) return 'Inicia sesión con Google (menú ⋮) para que pueda mirar fotos.';
-    final ahora = DateFormat("EEEE d 'de' MMMM 'de' y, h:mm a", 'es').format(DateTime.now());
-    final sistema = 'Eres VISIÓN, el asistente de Daniel, y estás mirando una foto que te mandó desde el celular. Responde en '
-        'español; empieza con 1 o 2 frases que respondan lo que pregunta (se leen en voz alta) y después, solo si hace falta, el '
-        'detalle. Si hay texto en otro idioma y pide traducir, tradúcelo completo. Si son cuentas, facturas o precios, haz las '
-        'cuentas y muéstralas (pesos colombianos si no se ve otra moneda). Si es un error de software, explica la causa y cómo '
-        'arreglarlo. Si no se distingue bien algo, dilo en vez de inventar. Fecha y hora: $ahora.';
-    final cuerpo = jsonEncode({
-      'model': 'gemini-3.8-flash',
-      'body': {
-        'systemInstruction': {'parts': [{'text': sistema}]},
-        'contents': [
-          {
-            'role': 'user',
-            'parts': [
-              {'inline_data': {'mime_type': 'image/jpeg', 'data': base64Encode(jpeg)}},
-              {'text': pregunta},
-            ]
-          }
-        ],
-        // Sin búsqueda en Google: para mirar una foto no hace falta y agrega varios segundos
-      }
-    });
+  /// «¿Qué es esto?» con una foto: la mira Claude en la nube (o Gemini si Claude no está). Devuelve (texto, quién la miró).
+  static Future<(String, String)> mirar(List<int> jpeg, String pregunta) async {
+    if (!Sesion.activa) return ('Inicia sesión con Google (menú ⋮) para que pueda mirar fotos.', 'Visión');
+    final cuerpo = jsonEncode({'imagen': base64Encode(jpeg), 'pregunta': pregunta});
     // Si la conexión se corta (Render reiniciándose tras una actualización, o la señal del celular), se reintenta
     late http.Response r;
     for (var intento = 1;; intento++) {
       try {
-        r = await http.post(Uri.parse('$nubeUrl/api/gemini'), headers: Sesion.cabeceras, body: cuerpo)
-            .timeout(const Duration(seconds: 100)); // Render gratis puede estar despertando y Gemini tarda con fotos
-        if (r.statusCode != 502 && r.statusCode != 503) break; // 502/503: Render aún no está listo
+        r = await http.post(Uri.parse('$nubeUrl/api/mirar'), headers: Sesion.cabeceras, body: cuerpo)
+            .timeout(const Duration(seconds: 150)); // Render gratis puede estar despertando
+        if (r.statusCode != 503 || intento >= 3) break; // 503: Render aún no está listo
       } on TimeoutException {
         throw Exception('La nube tardó demasiado en mirar la foto. Vuelve a intentarlo.');
       } catch (_) {
         if (intento >= 3) throw Exception('No pude enviar la foto: se cortó la conexión con la nube. Revisa tu señal y vuelve a intentarlo.');
       }
-      if (intento >= 3) break;
       await Future.delayed(Duration(seconds: 4 * intento));
     }
-    // El error puede venir como {error: {message}} (Google) o {error: "texto"} (Visión)
     Map j;
     try {
       j = jsonDecode(utf8.decode(r.bodyBytes)) as Map;
@@ -219,12 +196,11 @@ class Nube {
       throw Exception('La nube respondió algo inesperado (${r.statusCode}). Vuelve a intentarlo.');
     }
     if (r.statusCode != 200) {
-      final e = j['error'];
-      throw Exception(e is Map ? '${e['message'] ?? 'Gemini no pudo mirar la foto.'}' : '${e ?? 'Gemini no pudo mirar la foto (${r.statusCode}).'}');
+      final e = j['error']; // texto de Visión o {message} de Google
+      throw Exception(e is Map ? '${e['message'] ?? 'No pude mirar la foto.'}' : '${e ?? 'No pude mirar la foto (${r.statusCode}).'}');
     }
-    final partes = (j['candidates']?[0]?['content']?['parts'] as List?) ?? [];
-    final t = partes.map((p) => p['text'] ?? '').join().trim();
-    return t.isEmpty ? 'No logré ver nada claro en la foto. ¿La tomas otra vez?' : t;
+    final t = '${j['dice'] ?? ''}'.trim();
+    return (t.isEmpty ? 'No logré ver nada claro en la foto. ¿La tomas otra vez?' : t, '${j['origen'] ?? 'Nube'}');
   }
 
   /// Con el PC apagado: «anota que…» queda en espera (el agente lo escribe en tu cerebro al volver) y las

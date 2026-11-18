@@ -318,14 +318,14 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     final burbuja = Mensaje('👀 Mirando la foto…');
     _agregar(burbuja); // para que se note que está trabajando
     try {
-      final respuesta = await Nube.mirar(foto, texto.isEmpty ? '¿Qué ves en esta imagen? Dime lo importante.' : texto);
+      final (respuesta, quien) = await Nube.mirar(foto, texto.isEmpty ? '¿Qué ves en esta imagen? Dime lo importante.' : texto);
       final segundos = DateTime.now().difference(inicio).inMilliseconds / 1000;
       setState(() {
         burbuja.texto = respuesta;
-        burbuja.etiqueta = 'Gemini · foto · ${segundos.toStringAsFixed(1)} s';
+        burbuja.etiqueta = '$quien · foto · ${segundos.toStringAsFixed(1)} s';
       });
       Voz.decir(respuesta);
-      Nube.guardarHistorial('📷 ${texto.isEmpty ? '(foto)' : texto}', respuesta, 'Gemini · foto');
+      Nube.guardarHistorial('📷 ${texto.isEmpty ? '(foto)' : texto}', respuesta, '$quien · foto');
     } catch (e) {
       setState(() => _mensajes.remove(burbuja));
       _sistema('$e'.replaceFirst('Exception: ', ''));

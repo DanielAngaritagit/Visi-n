@@ -76,6 +76,54 @@ function ejecutar(prompt, { profundo = false } = {}) {
   });
 }
 
+// Una foto («¿qué es esto?»): se le manda a Claude como imagen (entrada stream-json) y se lee el resultado final
+function ejecutarConImagen(jpegBase64, pregunta, sistema) {
+  fs.mkdirSync(CASA, { recursive: true });
+  return new Promise((resolve, reject) => {
+    const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--model', MODELO,
+      '--append-system-prompt', sistema, '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--effort', 'low'];
+    const hijo = spawn(BIN, args, {
+      cwd: CASA,
+      env: { PATH: process.env.PATH, HOME: CASA, USERPROFILE: CASA, TMPDIR: os.tmpdir(), LANG: 'es_CO.UTF-8',
+        CLAUDE_CODE_OAUTH_TOKEN: TOKEN, DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
+      windowsHide: true
+    });
+    let buf = '', err = '', listo = false;
+    const fin = (fn, v) => { if (listo) return; listo = true; clearTimeout(reloj); hijo.kill(); fn(v); };
+    const reloj = setTimeout(() => fin(reject, new Error('Claude tardó demasiado mirando la foto.')), 90000);
+    hijo.stdout.on('data', d => {
+      buf += d;
+      let n;
+      while ((n = buf.indexOf('\n')) >= 0) {
+        const linea = buf.slice(0, n); buf = buf.slice(n + 1);
+        let j; try { j = JSON.parse(linea); } catch { continue; }
+        if (j.type === 'result') j.is_error ? fin(reject, new Error(j.result || 'Claude no pudo mirar la foto.')) : fin(resolve, String(j.result || '').trim());
+      }
+    });
+    hijo.stderr.on('data', d => { err += d; });
+    hijo.stdin.on('error', () => {});
+    hijo.on('error', e => fin(reject, new Error('No pude iniciar Claude en la nube: ' + e.message)));
+    hijo.on('close', () => fin(reject, new Error((err || 'Claude no respondió.').trim().slice(0, 300))));
+    hijo.stdin.end(JSON.stringify({ type: 'user', message: { role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpegBase64 } },
+      { type: 'text', text: pregunta }
+    ] } }) + '\n');
+  });
+}
+
+const OJOS = `Eres VISIÓN, el asistente personal de Daniel, y estás mirando una foto que te mandó desde el celular. Responde en ` +
+  `español: empieza con 1 o 2 frases que respondan lo que pregunta (se leen en voz alta) y después, solo si hace falta, el ` +
+  `detalle, sin tablas. Si hay texto en otro idioma y pide traducir, tradúcelo completo. Si son cuentas, facturas o precios, haz ` +
+  `las cuentas (pesos colombianos si no se ve otra moneda). Si es un error de software, explica la causa y cómo arreglarlo. Si ` +
+  `algo no se distingue bien, dilo en vez de inventar.`;
+
+async function mirar(jpegBase64, pregunta) {
+  if (!disponible()) { const e = new Error('Claude no está configurado en la nube.'); e.status = 503; throw e; }
+  const turno = cola.then(() => ejecutarConImagen(jpegBase64, pregunta, OJOS));
+  cola = turno.catch(() => {});
+  return (await turno) || 'No logré ver nada claro en la foto. ¿La tomas otra vez?';
+}
+
 // Una pregunta a la vez (por la memoria de Render)
 let cola = Promise.resolve();
 async function preguntar(email, texto, { profundo = false } = {}) {
@@ -95,4 +143,4 @@ async function preguntar(email, texto, { profundo = false } = {}) {
   return { dice: (await turno) || '…', notas: notas.length };
 }
 
-module.exports = { disponible, preguntar };
+module.exports = { disponible, preguntar, mirar };

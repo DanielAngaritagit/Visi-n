@@ -319,6 +319,24 @@ async function api(req, res, pathname) {
     return agente.forward(res, req.method, pathname.slice('/api/pc'.length), body);
   }
 
+  // «¿Qué es esto?» con una foto: la mira Claude en la nube; si no está o falla, Gemini
+  if (pathname === '/api/mirar' && req.method === 'POST') {
+    const { imagen, pregunta } = await readJson(req, 6 * 1024 * 1024);
+    if (typeof imagen !== 'string' || !/^[A-Za-z0-9+/=]{100,}$/.test(imagen)) return json(res, 400, { error: 'Falta la foto.' });
+    const p = (typeof pregunta === 'string' && pregunta.trim() ? pregunta.trim() : '¿Qué ves en esta imagen? Dime lo importante.').slice(0, 1000);
+    try {
+      return json(res, 200, { dice: await claude.mirar(imagen, p), origen: 'Claude' });
+    } catch (e) {
+      if (e.status !== 503) console.error('Claude (foto):', e.message);
+      const r = await servicios.gemini('gemini-3.8-flash', {
+        systemInstruction: { parts: [{ text: 'Eres VISIÓN, el asistente de Daniel. Mira la foto y responde en español, empezando con 1 o 2 frases (se leen en voz alta). Si algo no se distingue, dilo.' }] },
+        contents: [{ role: 'user', parts: [{ inline_data: { mime_type: 'image/jpeg', data: imagen } }, { text: p }] }]
+      });
+      const t = (r.data?.candidates?.[0]?.content?.parts || []).map(x => x.text || '').join('').trim();
+      if (r.status === 200 && t) return json(res, 200, { dice: t, origen: 'Gemini' });
+      return json(res, 502, { error: r.data?.error?.message || e.message || 'No pude mirar la foto.' });
+    }
+  }
   if (pathname === '/api/gemini' && req.method === 'POST') {
     const { model, body } = await readJson(req, 6 * 1024 * 1024); // con espacio para una foto («¿qué es esto?»)
     const r = await servicios.gemini(model, body);
