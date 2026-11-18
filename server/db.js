@@ -55,6 +55,17 @@ CREATE TABLE IF NOT EXISTS google_tokens (
   cifrado     text NOT NULL,
   actualizado timestamptz NOT NULL DEFAULT now()
 );
+-- Gastos e ingresos por voz («gasté 18 mil en almuerzo», «me pagaron 200 mil»)
+CREATE TABLE IF NOT EXISTS movimientos (
+  id          bigserial PRIMARY KEY,
+  email       text NOT NULL,
+  tipo        text NOT NULL CHECK (tipo IN ('gasto', 'ingreso')),
+  monto       numeric(14, 2) NOT NULL CHECK (monto > 0),
+  categoria   text NOT NULL,
+  descripcion text NOT NULL,
+  fecha       timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS movimientos_email_fecha ON movimientos (email, fecha);
 `;
 
 // Para diagnosticar una DATABASE_URL mal pegada sin mostrar la contraseña
@@ -69,7 +80,7 @@ function describeUrl(url) {
 }
 
 let pool = null;
-const mem = { sesiones: new Map(), ajustes: new Map(), conversaciones: [], notas: new Map(), pendientes: [], google: new Map(), push: new Map() };
+const mem = { sesiones: new Map(), ajustes: new Map(), conversaciones: [], notas: new Map(), pendientes: [], google: new Map(), push: new Map(), movimientos: [] };
 
 async function init() {
   if (!env.DATABASE_URL) {
@@ -267,7 +278,27 @@ async function deletePushToken(token) {
   await q('DELETE FROM push_tokens WHERE token = $1', [token]);
 }
 
+/* ---------- Gastos e ingresos ---------- */
+async function addMovimiento(email, { tipo, monto, categoria, descripcion }) {
+  if (!pool) { const m = { id: mem.movimientos.length + 1, email, tipo, monto, categoria, descripcion, fecha: new Date() }; mem.movimientos.push(m); return m; }
+  return (await q('INSERT INTO movimientos (email, tipo, monto, categoria, descripcion) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+    [email, tipo, monto, categoria, descripcion])).rows[0];
+}
+// Entre dos fechas (Date), del más viejo al más nuevo
+async function movimientos(email, desde, hasta = new Date(Date.now() + 864e5)) {
+  if (!pool) return mem.movimientos.filter(m => m.email === email && m.fecha >= desde && m.fecha < hasta);
+  return (await q('SELECT id, tipo, monto::float AS monto, categoria, descripcion, fecha FROM movimientos WHERE email = $1 AND fecha >= $2 AND fecha < $3 ORDER BY fecha',
+    [email, desde, hasta])).rows;
+}
+// Borra solo el último que anotaste, del tipo que digas (cuando lo pides: «borra el último gasto»)
+async function borrarUltimoMovimiento(email, tipo = null) {
+  if (!pool) { const i = mem.movimientos.findLastIndex(m => m.email === email && (!tipo || m.tipo === tipo)); return i < 0 ? null : mem.movimientos.splice(i, 1)[0]; }
+  return (await q(`DELETE FROM movimientos WHERE id = (SELECT id FROM movimientos WHERE email = $1 AND ($2::text IS NULL OR tipo = $2)
+                   ORDER BY fecha DESC, id DESC LIMIT 1) RETURNING *`, [email, tipo])).rows[0] || null;
+}
+
 module.exports = {
+  addMovimiento, movimientos, borrarUltimoMovimiento,
   savePushToken, pushTokens, deletePushToken, getNote,
   init, createSession, sessionEmail, deleteSession, purgeSessions, getSettings, saveSettings, addHistory, getHistory,
   notesManifest, upsertNotes, deleteNotes, brainContext, brainStats, addPending, pendingList, markApplied,

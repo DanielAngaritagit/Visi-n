@@ -1141,6 +1141,8 @@ async function contactoGoogle({ nombre, que }) {
 // preguntas como «¿qué recordatorios tengo?» van a Claude, que lee tu calendario)
 // «Conecta Google», «conéctate a Google», «vincula mi cuenta de Google», «conecta mi Gmail»…
 const CONECTA_GOOGLE_RX = /^(conecta(te|me)?|conectar(me|te)?|vincula(te|me)?|vincular|enlaza|autoriza) (a |con |mi |la )*(cuenta de )?(google|gmail|google drive|drive|google calendar|calendar|calendario|google tasks|tareas de google)$/;
+// Gastos e ingresos: «gasté 18 mil en almuerzo», «me pagaron 200 mil», «¿cuánto llevo este mes?»
+const GASTOS_RX = /^(gaste|pague|compre|me gaste|me toco pagar|anota (un )?gasto( de)?|registra (un )?gasto( de)?|me pagaron|recibi|cobre|me consignaron|me transfirieron|gane)\b.*(\d|\b(mil|millon|millones|quinientos|cien)\b)|\b(cuanto (llevo|he gastado|gaste|gastado|me he gastado)|en que (gasto|he gastado|gaste|me gasto) mas|mis gastos|ultimo gasto|resumen de (mis )?gastos|mis ingresos|cuanto (me han pagado|me pagaron|he ganado|gane|he cobrado))\b/;
 const CORREO_RX =/\b(correos?|emails?|e mails?|gmail|bandeja de entrada|me (llego|ha llegado|escribio|escribieron|mandaron|enviaron)|(en|de|del) (mi )?drive|que (documentos?|archivos?) (edite|modifique|toque))\b/;
 const NOTICIAS_RX =/\b(noticias|novedades|titulares|que hay de nuevo (de|en|sobre))\b/;
 const JUEGOS_RX =/\b(juegos? gratis|regalan|regalando|en oferta|baje de precio|bajen de precio|tenga descuento|vigila(r|ndo|s)? (el )?precio|alertas? de precio|deja de vigilar|ya no vigiles|estas vigilando|que vigilas|ofertas de)\b/;
@@ -1210,7 +1212,7 @@ function localCommand(t, retry = false) {
   // Noticias (solo de tus temas: trap, rock, cine, videojuegos) y juegos gratis o precios («avísame cuando X baje
   // de precio»): antes que los recordatorios, que también usan «avísame»
   // Gmail y Drive (solo lectura): «¿tengo correos nuevos?», «busca el CV en mi Drive»
-  const enNube = NOTICIAS_RX.test(s) ? 'noticias' : JUEGOS_RX.test(s) ? 'juegos' : CORREO_RX.test(s) && !RECORDATORIO_RX.test(s) ? 'correo' : null;
+  const enNube = GASTOS_RX.test(s) ? 'gastos' : NOTICIAS_RX.test(s) ? 'noticias' : JUEGOS_RX.test(s) ? 'juegos' : CORREO_RX.test(s) && !RECORDATORIO_RX.test(s) ? 'correo' : null;
   if (enNube) {
     const pedir = CLOUD
       ? fetch('/api/' + enNube, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: t }), signal: AbortSignal.timeout(70000) })

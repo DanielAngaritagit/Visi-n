@@ -178,6 +178,8 @@ class Comandos {
     }
 
     // Juegos gratis y precios («avísame cuando X baje de precio»): antes que los recordatorios, que también usan «avísame»
+    // Gastos e ingresos: «gasté 18 mil en almuerzo», «me pagaron 200 mil», «¿cuánto llevo este mes?»
+    if (_gastos.hasMatch(s)) return '${(await Nube.gastos(texto))['dice'] ?? 'Listo.'}';
     // Noticias: solo de tus temas (trap argentino, rock, cine de ciencia ficción, videojuegos)
     if (_noticias.hasMatch(s)) return '${(await Nube.noticias(texto))['dice'] ?? 'No encontré noticias.'}';
     if (_juegosNube.hasMatch(s)) return '${(await Nube.juegos(texto))['dice'] ?? 'Listo.'}';
@@ -474,6 +476,9 @@ class Comandos {
   // «Recuérdame…», «agrega a mis tareas…», «pon una alarma…», «temporizador de…» (igual que la web)
   static final _correo = RegExp(r'\b(correos?|emails?|e mails?|gmail|bandeja de entrada|me (llego|ha llegado|escribio|escribieron|mandaron|enviaron)|'
       r'(en|de|del) (mi )?drive|que (documentos?|archivos?) (edite|modifique|toque))\b');
+  static final _gastos = RegExp(r'^(gaste|pague|compre|me gaste|me toco pagar|anota (un )?gasto( de)?|registra (un )?gasto( de)?|me pagaron|recibi|cobre|'
+      r'me consignaron|me transfirieron|gane)\b.*(\d|\b(mil|millon|millones|quinientos|cien)\b)|\b(cuanto (llevo|he gastado|gaste|gastado|me he gastado)|'
+      r'en que (gasto|he gastado|gaste|me gasto) mas|mis gastos|ultimo gasto|resumen de (mis )?gastos|mis ingresos|cuanto (me han pagado|me pagaron|he ganado|gane|he cobrado))\b');
   static final _noticias =RegExp(r'\b(noticias|novedades|titulares|que hay de nuevo (de|en|sobre))\b');
   static final _juegosNube =RegExp(r'\b(juegos? gratis|regalan|regalando|en oferta|baje de precio|bajen de precio|tenga descuento|'
       r'vigila(r|ndo|s)? (el )?precio|alertas? de precio|deja de vigilar|ya no vigiles|estas vigilando|que vigilas|ofertas de)\b');

@@ -101,6 +101,8 @@ class Nube {
     return '${j['url']}';
   }
 
+  /// Gastos e ingresos por voz: {dice}
+  static Future<Map<String, dynamic>> gastos(String texto) => _post('/api/gastos', {'texto': texto});
   /// Gmail y Drive, solo lectura: {dice, url?}
   static Future<Map<String, dynamic>> correo(String texto) => _post('/api/correo', {'texto': texto});
   /// Noticias solo de tus temas: {dice}
