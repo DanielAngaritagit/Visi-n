@@ -199,6 +199,13 @@ class Comandos {
       return '${r['dice'] ?? 'Listo.'}';
     }
 
+    // «Pon música para jugar», «reproduce la playlist videojuegos»: tu playlist de juegos en Brave, en el PC
+    if (RegExp(r'^(pon|ponme|reproduce|abre|activa|dale)?( la| mi)? ?(musica|playlist|lista|canciones)( de| para)? '
+            r'(videojuegos?|videojugos|jugar|juegos|gaming|gamer)$|^musica para jugar$')
+        .hasMatch(s)) {
+      return '${(await Motor.post('/musica-jugar'))['dice'] ?? 'Listo.'}';
+    }
+
     // YouTube Music con tu cuenta y tus contactos de Google
     final mus = _ordenMusica(s);
     if (mus != null) return _musica(mus);
@@ -322,7 +329,10 @@ class Comandos {
       if (g != null) {
         final r = await Motor.post('/launch', {'id': g['id'], if (admin) 'admin': true});
         if (admin) return 'Abriendo ${r['name']}$enTuPc como administrador. Acepta el aviso de Windows.';
-        return g['tipo'] == 'programa' ? 'Abriendo ${r['name']}$enTuPc.' : 'Iniciando ${r['name']}$enTuPc. Que te diviertas.';
+        return g['tipo'] == 'programa'
+            ? 'Abriendo ${r['name']}$enTuPc.'
+            : 'Iniciando ${r['name']}$enTuPc. Que te diviertas.'
+                '${r['historia'] == true ? ' Es de historia: no puse música. Si la quieres, di «pon música para jugar».' : ''}';
       }
     }
 

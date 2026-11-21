@@ -654,10 +654,43 @@ async function coverOf(g) {
 // Brave con YouTube Music, no abre otra. Sin Brave, en el navegador predeterminado.
 const BRAVE = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
   .filter(Boolean).map(d => path.join(d, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')).find(f => fs.existsSync(f));
-async function musicaParaJugar() {
-  const abierta = await powershell("(Get-Process brave -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*YouTube Music*' }).Count");
-  if (Number(abierta.trim()) > 0) return;
-  BRAVE ? spawn(BRAVE, ['https://music.youtube.com'], { detached: true, stdio: 'ignore' }).unref() : openUrl('https://music.youtube.com');
+// Juegos de historia (Pragmata, Red Dead…): al abrirlos NO se pone música, para escuchar el juego; la pides tú con
+// «pon música para jugar». La lista está en juegos-historia.json (nombres o parte del nombre).
+const HISTORIA = path.join(__dirname, 'juegos-historia.json');
+const plano = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+function esDeHistoria(g) {
+  let lista = [];
+  try { lista = JSON.parse(fs.readFileSync(HISTORIA, 'utf8')); } catch {}
+  return lista.some(n => plano(n) && plano(g.name).includes(plano(n)));
+}
+
+// Tu playlist «Videojuegos» de YouTube Music: se busca por nombre en tu cuenta (a través de la nube, donde está tu
+// permiso de YouTube) y se recuerda en playlist-juegos.json. Si no aparece, se abre YouTube Music sin playlist.
+const PLAYLIST_JUEGOS = path.join(__dirname, 'playlist-juegos.json');
+async function urlPlaylistJuegos() {
+  try { const c = JSON.parse(fs.readFileSync(PLAYLIST_JUEGOS, 'utf8')); if (/^https:\/\/music\.youtube\.com\/playlist\?list=[\w-]{10,}$/.test(c.url)) return c.url; } catch {}
+  for (const nombre of ['Videojuegos', 'Videojugos', 'Juegos', 'Gaming']) {
+    const r = await alaNube('/api/agente/musica', { accion: 'abrir', playlist: nombre }).catch(() => ({}));
+    if (r.url && /list=[\w-]{10,}/.test(r.url)) {
+      const url = r.url.replace('https://www.youtube.com/', 'https://music.youtube.com/');
+      fs.writeFileSync(PLAYLIST_JUEGOS, JSON.stringify({ url, nombre }, null, 1));
+      return url;
+    }
+  }
+  return null;
+}
+
+// Al abrir un juego (sin forzar): nada si es de historia o si ya hay YouTube Music abierto. Pedida («pon música para
+// jugar»): siempre abre la playlist. Devuelve lo que pasó, para decírtelo.
+async function musicaParaJugar(g, { forzar = false } = {}) {
+  if (!forzar && g && esDeHistoria(g)) return 'historia';
+  if (!forzar) {
+    const abierta = await powershell("(Get-Process brave -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*YouTube Music*' }).Count");
+    if (Number(abierta.trim()) > 0) return 'ya sonaba';
+  }
+  const url = await urlPlaylistJuegos();
+  BRAVE ? spawn(BRAVE, [url || 'https://music.youtube.com'], { detached: true, stdio: 'ignore' }).unref() : openUrl(url || 'https://music.youtube.com');
+  return url ? 'playlist' : 'sin playlist';
 }
 
 // Vigilancia de los juegos que abre Visión: cada 20 s revisa si siguen corriendo. Cuando uno se cierra (con
@@ -1111,12 +1144,18 @@ http.createServer(async (req, res) => {
         const exe = exePath(g);
         if (!exe) return res.writeHead(400).end(JSON.stringify({ error: `No sé abrir ${g.name} como administrador.` }));
         openAsAdmin(exe);
-        if (g.tipo === 'juego') { musicaParaJugar().catch(() => {}); vigilar(g); }
-        return res.writeHead(200).end(JSON.stringify({ name: g.name, admin: true, fans: await fansForGame(g) }));
+        if (g.tipo === 'juego') { musicaParaJugar(g).catch(() => {}); vigilar(g); }
+        return res.writeHead(200).end(JSON.stringify({ name: g.name, admin: true, fans: await fansForGame(g), historia: g.tipo === 'juego' && esDeHistoria(g) }));
       }
       g.url ? openUrl(g.url) : openApp(g.app);
-      if (g.tipo === 'juego') { musicaParaJugar().catch(() => {}); vigilar(g); }
-      return res.writeHead(200).end(JSON.stringify({ name: g.name, fans: await fansForGame(g) }));
+      if (g.tipo === 'juego') { musicaParaJugar(g).catch(() => {}); vigilar(g); }
+      // historia: true → no se puso música (Visión te lo dice y te recuerda cómo pedirla)
+      return res.writeHead(200).end(JSON.stringify({ name: g.name, fans: await fansForGame(g), historia: g.tipo === 'juego' && esDeHistoria(g) }));
+    }
+    // «Pon música para jugar», «reproduce la playlist videojuegos»: tu playlist en Brave, en el PC
+    if (req.method === 'POST' && req.url === '/musica-jugar') {
+      const r = await musicaParaJugar(null, { forzar: true });
+      return res.writeHead(200).end(JSON.stringify({ dice: r === 'playlist' ? 'Poniendo tu playlist de videojuegos en el PC.' : 'No encontré tu playlist «Videojuegos» en YouTube Music; abrí YouTube Music en el PC.' }));
     }
     // Avisos del motor a la web (p. ej. «abre la biblioteca» al mantener X en el control)
     if (req.method === 'GET' && req.url === '/eventos') {

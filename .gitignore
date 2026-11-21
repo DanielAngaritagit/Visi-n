@@ -7,6 +7,8 @@ node_modules/
 # Personal o generado en el PC (no se versiona)
 .obsidian/
 juegos-extra.json
+juegos-historia.json
+playlist-juegos.json
 ventiladores.json
 *.log
 portadas-cache.json

@@ -1076,7 +1076,8 @@ function deOriginal(frag, t) {
   return frag;
 }
 // YouTube / YouTube Music con tu cuenta → {accion, cancion?, playlist?, nombre?}. «esta» = la que suena en el PC
-const ESTA = /^(esta|esto|esta rola|este tema|la actual|(esta |la )?cancion( actual| que (esta )?sonando| que suena( ahora)?)?|(la|lo) que (esta )?sonando( ahora)?|(la|lo) que suena( ahora)?)$/;
+const MUSICA_JUGAR_RX = /^(pon|ponme|reproduce|abre|activa|dale)?( la| mi)? ?(musica|playlist|lista|canciones)( de| para)? (videojuegos?|videojugos|jugar|juegos|gaming|gamer)$|^musica para jugar$/;
+const ESTA =/^(esta|esto|esta rola|este tema|la actual|(esta |la )?cancion( actual| que (esta )?sonando| que suena( ahora)?)?|(la|lo) que (esta )?sonando( ahora)?|(la|lo) que suena( ahora)?)$/;
 function ordenMusica(s, t) {
   let m;
   const cancion = c => ESTA.test(c) ? 'esta' : c;
@@ -1229,6 +1230,9 @@ function localCommand(t, retry = false) {
     return pedir.then(r => r.dice, () => 'La nube tardó demasiado en responder (estaba despertando). Vuelve a pedírmelo.');
   }
 
+  // «Pon música para jugar», «reproduce la playlist videojuegos»: tu playlist de juegos en Brave, en el PC
+  if (MUSICA_JUGAR_RX.test(s)) return bridgeUp ? post('/musica-jugar', {}).then(r => r.dice) : needBridge;
+
   // YouTube Music con tu cuenta y tus contactos de Google
   const mus = ordenMusica(s, t);
   if (mus) return musicaYT(mus);
@@ -1312,7 +1316,8 @@ function localCommand(t, retry = false) {
     if (!g && bridgeUp && !retry && Date.now() - gamesLoadedAt > 30000) return loadGames().then(() => localCommand(t, true));
     if (g && admin) return post('/launch', { id: g.id, admin: true }).then(r =>
       `Abriendo ${r.name} como administrador. Acepta el aviso de Windows en tu PC${CLOUD ? ' (solo se puede aceptar frente a la pantalla)' : ''}.${fansNote(r)}`);
-    if (g) return post('/launch', { id: g.id }).then(r => g.tipo === 'programa' ? `Abriendo ${r.name} en tu PC.` : `Iniciando ${r.name} en tu PC. Que te diviertas.${fansNote(r)}`);
+    if (g) return post('/launch', { id: g.id }).then(r => g.tipo === 'programa' ? `Abriendo ${r.name} en tu PC.` :
+      `Iniciando ${r.name} en tu PC. Que te diviertas.${fansNote(r)}${r.historia ? ' Es de historia: no puse música. Si la quieres, di «pon música para jugar».' : ''}`);
     // No está en el PC (o el PC está apagado) y lo pides desde el celular: se abre en el celular
     if (phoneGame && MOBILE) return openPhoneApp(phoneGame);
     // Un juego conocido nunca termina en una búsqueda web
