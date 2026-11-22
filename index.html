@@ -529,12 +529,17 @@ $('#todayDate').textContent = new Date().toLocaleDateString('es', { weekday: 'sh
 /* ---------- Voz (salida) ---------- */
 let voices = [];
 function loadVoices() {
-  // Solo «Google español» (la voz elegida por Daniel); si el navegador no la tiene (p. ej. Edge), quedan las demás en español
+  // Acento neutro (elegido por Daniel): solo voces de EE. UU., latinoamericanas o de México, la mejor primero.
+  // «Google español» a secas es de España. Si el navegador no tiene ninguna neutra, quedan las demás en español.
   const all = speechSynthesis.getVoices().filter(v => v.lang.startsWith('es'));
-  const preferred = all.filter(v => v.name === 'Google español');
-  voices = preferred.length ? preferred : all.sort((a, b) => b.localService - a.localService);
+  const puesto = v => {
+    const i = [/google.*estados unidos/i, /paloma/i, /dalia/i, /sabina/i].findIndex(rx => rx.test(v.name));
+    return i < 0 ? 9 : i;
+  };
+  const neutras = all.filter(v => /^es[-_](us|419|mx)/i.test(v.lang)).sort((a, b) => puesto(a) - puesto(b) || b.localService - a.localService);
+  voices = neutras.length ? neutras : all.sort((a, b) => b.localService - a.localService);
   $('#voice').innerHTML = voices.map(v => `<option value="${esc(v.name)}">${esc(v.name)}${v.localService ? ' · local' : ''}</option>`).join('') || '<option value="">Voz por defecto</option>';
-  if (cfg.voice) $('#voice').value = cfg.voice;
+  if (voices.some(v => v.name === cfg.voice)) $('#voice').value = cfg.voice; // una guardada que ya no está: queda la primera
 }
 if ('speechSynthesis' in window) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
 
@@ -545,7 +550,7 @@ function enqueueSpeech(text) {
   const clean = text.replace(/[*_#`>\[\]|]/g, '').replace(/https?:\/\/\S+/g, 'el enlace').trim();
   if (!clean) return;
   const u = new SpeechSynthesisUtterance(clean);
-  u.lang = 'es-ES'; u.rate = 1.03; u.pitch = 0.92;
+  u.lang = 'es-US'; u.rate = 1.03; u.pitch = 0.92;
   const v = voices.find(v => v.name === cfg.voice) || voices[0];
   if (v) { u.voice = v; u.lang = v.lang; }
   if (speaking++ === 0) { pauseListening(); setState('speaking'); }
@@ -1939,7 +1944,7 @@ async function loadGeminiModels() {
 }
 $('#openSettings').onclick = () => {
   $('#userName').value = cfg.name; $('#provider').value = cfg.provider; $('#apiKey').value = cfg.apiKey;
-  $('#handsfree').checked = cfg.handsfree; if (cfg.voice) $('#voice').value = cfg.voice;
+  $('#handsfree').checked = cfg.handsfree; if (voices.some(v => v.name === cfg.voice)) $('#voice').value = cfg.voice;
   // En la nube primero hay que saber si el servidor tiene clave de Gemini (en celular puede tardar)
   syncKeyField(); cloudReady.then(loadGeminiModels); dlg.showModal();
 };

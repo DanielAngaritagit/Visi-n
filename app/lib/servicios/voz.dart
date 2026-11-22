@@ -19,14 +19,34 @@ class Voz {
   static int _turno = 0; // cambia al callar: descarta lo que quedaba en la cola
 
   static Future<void> iniciar() async {
-    await _tts.setLanguage('es-MX');
+    // Español latino aunque no se encuentre una voz concreta (Google en Android lo trae como es-US)
+    await _tts.setLanguage(Platform.isAndroid ? 'es-US' : 'es-MX');
     await _tts.setSpeechRate(0.5);
     await _tts.awaitSpeakCompletion(true);
-    // Prefiere una voz en español instalada en Windows
-    final voces = (await _tts.getVoices as List?)?.cast<Map>() ?? [];
-    final es = voces.where((v) => '${v['locale']}'.toLowerCase().startsWith('es')).toList();
-    if (es.isNotEmpty) await _tts.setVoice({'name': '${es.first['name']}', 'locale': '${es.first['locale']}'});
+    final voz = vozNeutra((await _tts.getVoices as List?)?.cast<Map>() ?? []);
+    if (voz != null) await _tts.setVoice({'name': '${voz['name']}', 'locale': '${voz['locale']}'});
     await _Piper.iniciar();
+  }
+
+  /// La voz del sistema con el acento más neutro: español de EE. UU., latinoamericano o de México (nunca la
+  /// primera de la lista, que podía ser de España). Femenina si se conoce, instalada y sin internet.
+  static Map? vozNeutra(List<Map> voces) {
+    const femeninas = ['es-us-x-sfb-local', 'es-us-language', 'sabina'];
+    const acentos = ['es-us', 'es-419', 'es-mx'];
+    int puesto(Map v) {
+      final nombre = '${v['name']}'.toLowerCase();
+      final acento = acentos.indexOf('${v['locale']}'.toLowerCase().replaceAll('_', '-'));
+      if (acento < 0 || '${v['features']}'.contains('notInstalled')) return -1;
+      final conocida = femeninas.indexWhere(nombre.contains);
+      return (v['network_required'] == '1' ? 100 : 0) + (conocida < 0 ? 10 + acento : conocida);
+    }
+
+    Map? mejor;
+    for (final v in voces) {
+      final p = puesto(v);
+      if (p >= 0 && (mejor == null || p < puesto(mejor))) mejor = v;
+    }
+    return mejor;
   }
 
   /// Cierra Piper al salir de Visión
@@ -160,6 +180,8 @@ class _Piper {
   static final _dir = '${Platform.environment['LOCALAPPDATA']}\\Vision\\piper';
   // Voz elegida en voz.txt (p. ej. «es_MX-ald-medium»); si no, la primera instalada de esta lista
   static const _preferidas = ['es_MX-claude-high', 'es_MX-ald-medium', 'es_AR-daniela-high'];
+  // Las mexicanas (acento neutro) hablan pausado: un poco más ágiles (menos es más rápido; 1 = como vienen)
+  static const _ritmoNeutras = '0.88';
   static Process? _proceso;
   static final _esperando = <Completer<String?>>[];
 
@@ -173,7 +195,10 @@ class _Piper {
     if (modelo == null) return;
     final salida = Directory('${Directory.systemTemp.path}\\vision-voz')..createSync(recursive: true);
     try {
-      final p = await Process.start(exe.path, ['-m', modelo, '--output_dir', salida.path, '--sentence_silence', '0.1'],
+      final p = await Process.start(
+          exe.path,
+          ['-m', modelo, '--output_dir', salida.path, '--sentence_silence', '0.1',
+            if (modelo.contains('es_MX')) ...['--length_scale', _ritmoNeutras]],
           workingDirectory: _dir);
       p.stdin.encoding = utf8; // tildes y eñes
       p.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((linea) {
