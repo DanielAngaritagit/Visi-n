@@ -14,7 +14,8 @@ if (-not (Test-Path "$origen\vision.exe")) { throw "Primero compila la app con c
 # Cierra la que esté abierta (también la de la bandeja) para poder reemplazar los archivos
 Get-Process vision -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 800
-robocopy $origen $destino /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+# (sin los .lib y .exp: son de la compilación, la app no los usa)
+robocopy $origen $destino /MIR /XF *.lib *.exp /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "No se pudo copiar la app (robocopy $LASTEXITCODE)" }
 Copy-Item "$PSScriptRoot\..\vision-icono.ico" "$destino\vision.ico" -Force
 Copy-Item "$PSScriptRoot\desinstalar-escritorio.ps1" "$destino\desinstalar.ps1" -Force

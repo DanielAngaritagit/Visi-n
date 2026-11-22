@@ -63,7 +63,8 @@ class Nube {
   /// Dónde estás ahora (para el clima del resumen), o null si no hay permiso, el GPS está apagado o tarda.
   /// Si la posición actual tarda más de 8 s, sirve la última conocida.
   static Future<Position?> _dondeEstoy() async {
-    if (!Platform.isAndroid) return null;
+    // Android: GPS. Windows: la ubicación aproximada por el Wi-Fi (Configuración → Privacidad → Ubicación)
+    if (!Platform.isAndroid && !Platform.isWindows) return null;
     try {
       if (!await Geolocator.isLocationServiceEnabled()) return null;
       var permiso = await Geolocator.checkPermission();

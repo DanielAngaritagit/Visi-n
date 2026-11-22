@@ -446,7 +446,18 @@ class Comandos {
       } catch (_) {}
     }
     final r = await Nube.musica(d);
-    if (r['url'] is String) await _abrir(r['url'] as String); // en el celular: la app de YouTube Music
+    if (r['url'] is String) {
+      final url = r['url'] as String;
+      // En el PC suena en Brave (sin anuncios), igual que en la web; en el celular, en la app de YouTube Music
+      var enBrave = false;
+      if (!Platform.isAndroid) {
+        try {
+          await Motor.post('/musica-abrir', {'url': url});
+          enBrave = true;
+        } catch (_) {} // motor apagado: se abre en el navegador predeterminado
+      }
+      if (!enBrave) await _abrir(url);
+    }
     return '${r['dice']}';
   }
 

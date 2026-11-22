@@ -71,10 +71,10 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     // En el celular el estado del PC llega por la nube: se consulta con menos frecuencia
     _reloj = Timer.periodic(Duration(seconds: _celular ? 30 : 15), (_) => _revisarMotor());
     Nube.conectar(_celular ? 'android' : 'escritorio');
+    // El nombre de tus Ajustes («Daniel») para los próximos saludos, igual en el celular y en el PC
+    Nube.nombrePreferido().then((n) { if (n != null && n != Sesion.nombre) Sesion.usarNombre(n); });
     if (_celular) {
       Celular.cargarApps();
-      // El nombre de tus Ajustes («Daniel») para los próximos saludos, igual que en el PC
-      Nube.nombrePreferido().then((n) { if (n != null && n != Sesion.nombre) Sesion.usarNombre(n); });
       Push.iniciar(_notificacion).then((problema) { if (problema != null && mounted) _sistema('🔔 $problema'); });
     } else {
       launchAtStartup.isEnabled().then((v) => setState(() => _alArrancar = v));
@@ -429,21 +429,24 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
         Container(width: 8, height: 8, decoration: BoxDecoration(shape: BoxShape.circle, color: on ? Tema.ok : Tema.acento,
             boxShadow: on ? [const BoxShadow(color: Tema.ok, blurRadius: 6)] : null)),
         const SizedBox(width: 6),
-        Text(texto, style: const TextStyle(color: Tema.tenue, fontSize: 12)),
+        // Flexible: en una ventana angosta baja de línea en vez de montarse sobre los botones
+        Flexible(child: Text(texto, style: const TextStyle(color: Tema.tenue, fontSize: 12))),
       ]);
 
   @override
   Widget build(BuildContext context) {
     final otros = _dispositivos.where((d) => d.id != Nube.miId).toList();
+    final angosta = MediaQuery.sizeOf(context).width < 480;
     return Scaffold(
       body: SafeArea(
-        child: Column(children: [
+        // En una ventana ancha o maximizada el contenido queda centrado, sin estirarse de borde a borde
+        child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1000), child: Column(children: [
           // Barra superior: estado y menú
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 8, 4),
             child: Row(children: [
-              const Text('V.I.S.I.Ó.N', style: TextStyle(letterSpacing: 4, fontWeight: FontWeight.bold, color: Tema.texto)),
-              const SizedBox(width: 16),
+              Text('V.I.S.I.Ó.N', style: TextStyle(letterSpacing: angosta ? 1.5 : 4, fontWeight: FontWeight.bold, color: Tema.texto)),
+              SizedBox(width: angosta ? 10 : 16),
               // Si no cabe (celular), el estado baja a una segunda línea
               Expanded(
                 child: Wrap(spacing: 14, runSpacing: 4, children: [
@@ -548,7 +551,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
               ),
             ]),
           ),
-        ]),
+        ]))),
       ),
     );
   }
