@@ -48,10 +48,12 @@ int _lev(String a, String b) {
   return d[a.length][b.length];
 }
 
+// Palabras de 1–2 letras («t», «4», «v») solo si son iguales: si no, «abre el T» abría pgAdmin 4
 bool _similar(String a, String b) =>
     a == b ||
-    (a.length >= 4 && b.length >= 4 && a.substring(0, 4) == b.substring(0, 4)) ||
-    _lev(a, b) <= (max(a.length, b.length) >= 6 ? 2 : 1);
+    (min(a.length, b.length) > 2 &&
+        ((a.length >= 4 && b.length >= 4 && a.substring(0, 4) == b.substring(0, 4)) ||
+            _lev(a, b) <= (max(a.length, b.length) >= 6 ? 2 : 1)));
 
 /// Juego o programa del PC que mejor coincide con lo dicho (con nombres cortos y alias). Con `aliasesPc: false`
 /// sirve para las apps del celular (allí «minecraft» es la app Minecraft, no «Minecraft for Windows»).
@@ -72,6 +74,8 @@ Map<String, dynamic>? buscarJuego(List<Map<String, dynamic>> juegos, String q, {
       // Warzone suele llegar como «warsaw», «warzon», «guarzon», «war zone»…
       .replaceFirst(RegExp(r'\b(cod|(?:gu|w)ar ?[sz][oa]\w*|black ops|bo[67]|modern warfare|mw[23])\b.*$'), 'call of duty')
       .replaceFirst(RegExp(r'\b(rdr2?|red dead 2)\b'), 'red dead redemption 2')
+      // «GTA 5», «GTA V», «GTA cinco», «g t a»: Grand Theft Auto V (Whisper a veces escribe «T5»)
+      .replaceFirst(RegExp(r'^(?:(?:g ?t ?a|ge ?te ?a|grand theft auto)\s*(?:5|v|cinco)?|t\s*(?:5|v))$'), 'grand theft auto v')
       .replaceFirst(RegExp(r'\b(dragon ?bol+|dragonball|dbz)\b'), 'dragon ball');
   final qw = _words(q);
   if (qw.isEmpty) return null;

@@ -52,10 +52,19 @@ class Oido {
     final r = await Process.run(cli.path, [
       '-m', modelo.path, '-l', 'es', '-f', wav, '-nt', '-np', '--audio-ctx', '$ventana',
       '-t', '${min(8, Platform.numberOfProcessors)}', '--beam-size', '1', '--best-of', '1',
-      '--prompt', 'Hola Visión. Abre YouTube, YouTube Music, Warzone, ventiladores, Claude. $nombres.',
+      '--prompt', 'Hola Visión. Abre YouTube, YouTube Music, Warzone, GTA 5, ventiladores, Claude. $nombres.',
     ], stdoutEncoding: utf8); // Whisper escribe en UTF-8 (sin esto: «Â¿QuÃ© hora es?»)
     File(wav).delete().ignore();
-    var texto = '${r.stdout}'.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return limpiarDictado('${r.stdout}');
+  }
+
+  /// Arregla lo que Whisper suele hacer mal: la frase repetida varias veces («abre GTA 5 abre GTA 5…»), frases que
+  /// inventa con ruido o silencio y «Abrige T5» en vez de «abre GTA 5»
+  static String limpiarDictado(String crudo) {
+    var texto = crudo.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final repetida = RegExp(r'^(.{4,}?)(?:[\s,.;]+\1)+[.!?]?$', caseSensitive: false).firstMatch(texto);
+    if (repetida != null) texto = repetida[1]!;
+    texto = texto.replaceFirst(RegExp(r'^(?:abr[ie][gj]e|abre ?[gj]e)\s+(?:g? ?t ?e? ?a? ?)?(5|v|cinco)\b', caseSensitive: false), 'abre GTA 5');
     // Frases que Whisper «inventa» con ruido o silencio
     if (RegExp(r'^(gracias por ver|subt[ií]tulos|amara\.org|¡?suscr[ií]bete|\[.*\]|\(.*\))', caseSensitive: false).hasMatch(texto)) texto = '';
     return texto;

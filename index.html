@@ -966,7 +966,9 @@ function lev(a, b) {
     d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
   return d[a.length][b.length];
 }
-const similar = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && a.slice(0, 4) === b.slice(0, 4)) || lev(a, b) <= (Math.max(a.length, b.length) >= 6 ? 2 : 1);
+// Palabras de 1–2 letras («t», «4», «v») solo si son iguales: si no, «abre el T» abría pgAdmin 4
+const similar = (a, b) => a === b || (Math.min(a.length, b.length) > 2 &&
+  ((a.length >= 4 && b.length >= 4 && a.slice(0, 4) === b.slice(0, 4)) || lev(a, b) <= (Math.max(a.length, b.length) >= 6 ? 2 : 1)));
 const PLAY_VERBS = ['pon', 'ponme', 'reproduce', 'reproducir', 'reproduceme', 'toca', 'tocame', 'canta', 'cantame'];
 function findGame(q) {
   q = q.replace(/^(el |la )?juego (de |del )?/, '')
@@ -988,6 +990,8 @@ function findGame(q) {
     // (el dictado suele escribir «warsaw», «warzon», «guarzon», «war zone»…)
     .replace(/\b(cod|(?:gu|w)ar ?[sz][oa]\w*|black ops|bo[67]|modern warfare|mw[23])\b.*$/, 'call of duty')
     .replace(/\b(rdr2?|red dead 2)\b/, 'red dead redemption 2')
+    // «GTA 5», «GTA V», «GTA cinco», «g t a»: Grand Theft Auto V (el dictado a veces escribe «T5»)
+    .replace(/^(?:(?:g ?t ?a|ge ?te ?a|grand theft auto)\s*(?:5|v|cinco)?|t\s*(?:5|v))$/, 'grand theft auto v')
     .replace(/\b(dragon ?bol+|dragonball|dbz)\b/, 'dragon ball');
   const qw = words(q);
   let best = null, bestScore = 0;
