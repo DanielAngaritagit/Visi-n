@@ -143,4 +143,4 @@ async function armar(email, { lat, lon } = {}) {
   return { dice, corto, titulo: `☀️ ${saludo}, ${nombre}` };
 }
 
-module.exports = { armar };
+module.exports = { armar, ubicacion, CIUDAD };

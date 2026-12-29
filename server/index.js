@@ -15,6 +15,7 @@ const push = require('./push');
 const resumen = require('./resumen');
 const semana = require('./semana');
 const proyectos = require('./proyectos');
+const rutas = require('./rutas');
 const vigilancia = require('./vigilancia');
 const noticias = require('./noticias');
 const claude = require('./claude');
@@ -217,6 +218,12 @@ async function api(req, res, pathname) {
     const { lat, lon } = await readJson(req, 1024).catch(() => ({}));
     return json(res, 200, await resumen.armar(env.ALLOWED_EMAIL, { lat, lon }));
   }
+  if (pathname === '/api/agente/rutas' && req.method === 'POST') {
+    if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
+    const { texto, lat, lon } = await readJson(req, 8 * 1024);
+    return json(res, 200, (await rutas.orden(env.ALLOWED_EMAIL, String(texto || '').slice(0, 300), { lat, lon }).catch(e => ({ dice: `No pude calcular la ruta: ${e.message}` }))) ||
+      { dice: 'Dime a dónde: «¿cómo llego a la UCC?».' });
+  }
   if (pathname === '/api/agente/proyectos' && req.method === 'POST') {
     if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
     const { texto } = await readJson(req, 8 * 1024);
@@ -322,6 +329,12 @@ async function api(req, res, pathname) {
   if (pathname === '/api/noticias' && req.method === 'POST') {
     const { texto } = await readJson(req, 8 * 1024);
     return json(res, 200, await noticias.orden(String(texto || '').slice(0, 300)));
+  }
+  // Cómo llegar: «¿cómo llego a la UCC?», «llévame al Parque del Agua» (OpenStreetMap; lat/lon: dónde estás)
+  if (pathname === '/api/rutas' && req.method === 'POST') {
+    const { texto, lat, lon } = await readJson(req, 8 * 1024);
+    return json(res, 200, (await rutas.orden(email, String(texto || '').slice(0, 300), { lat, lon }).catch(e => ({ dice: `No pude calcular la ruta: ${e.message}` }))) ||
+      { dice: 'Dime a dónde: «¿cómo llego a la UCC?».' });
   }
   // «¿Cómo va SICA?», «¿cómo van mis proyectos?» (GitHub, la demo y los pendientes del cerebro)
   if (pathname === '/api/proyectos' && req.method === 'POST') {

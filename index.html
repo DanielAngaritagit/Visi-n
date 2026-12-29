@@ -1155,6 +1155,8 @@ const CONECTA_GOOGLE_RX = /^(conecta(te|me)?|conectar(me|te)?|vincula(te|me)?|vi
 // Gastos e ingresos: «gasté 18 mil en almuerzo», «me pagaron 200 mil», «¿cuánto llevo este mes?»
 const GASTOS_RX = /^(gaste|pague|compre|me gaste|me toco pagar|anota (un )?gasto( de)?|registra (un )?gasto( de)?|me pagaron|recibi|cobre|me consignaron|me transfirieron|gane)\b.*(\d|\b(mil|millon|millones|quinientos|cien)\b)|\b(cuanto (llevo|he gastado|gaste|gastado|me he gastado)|en que (gasto|he gastado|gaste|me gasto) mas|mis gastos|ultimo gasto|resumen de (mis )?gastos|mis ingresos|cuanto (me han pagado|me pagaron|he ganado|gane|he cobrado))\b/;
 const CORREO_RX =/\b(correos?|emails?|e mails?|gmail|bandeja de entrada|me (llego|ha llegado|escribio|escribieron|mandaron|enviaron)|(en|de|del) (mi )?drive|que (documentos?|archivos?) (edite|modifique|toque))\b/;
+// Cómo llegar: «¿cómo llego a la UCC?», «¿cuánto me demoro a Cabecera caminando?», «llévame al Parque del Agua»
+const RUTAS_RX = /^((como (llego|llegar|me voy|hago para llegar)|cuanto (me )?(demoro|tardo|me tardo|se demora|hay)|que tan (lejos|cerca) (esta|queda)|a que distancia (esta|queda)|llevame|abre la ruta|muestrame (como llegar|la ruta)|navega)\b.*\b(a|al|a la|hasta|hacia)\s+\S|(que tan (lejos|cerca)|a que distancia) (esta|queda) \S)/;
 // «¿Cómo va SICA?», «¿cómo van mis proyectos?» (lo arma la nube con GitHub, la demo y el cerebro)
 const PROYECTOS_RX = /^(como (va|van)|como vamos con|en que va|estado (del proyecto|de)) (el proyecto |mi proyecto |mis proyectos|los proyectos)?(?!(el |la |mi )?(dolar|clima|tiempo|dia|semana|mes|partido|trafico|cosa|todo)\b)/;
 const NOTICIAS_RX =/\b(noticias|novedades|titulares|que hay de nuevo (de|en|sobre))\b/;
@@ -1222,6 +1224,15 @@ function localCommand(t, retry = false) {
     return CLOUD
       ? fetch('/api/semana', { signal: AbortSignal.timeout(70000) }).then(r => r.json()).then(r => r.dice || r.error || 'No pude armar la revisión.', () => 'La nube tardó demasiado (estaba despertando). Vuelve a pedírmelo.')
       : post('/semana', {}).then(r => r.dice);
+  }
+  // Cómo llegar (OpenStreetMap, desde donde estés); «llévame a…» abre la ruta en Google Maps
+  if (RUTAS_RX.test(s)) {
+    if (!CLOUD && !bridgeUp) return needBridge;
+    return dondeEstoy().then(u => CLOUD
+      ? fetch('/api/rutas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: t, ...(u || {}) }), signal: AbortSignal.timeout(70000) })
+          .then(r => r.json(), () => ({ dice: 'La nube tardó demasiado (estaba despertando). Vuelve a pedírmelo.' }))
+      : post('/rutas', { texto: t, ...(u || {}) }))
+      .then(r => { if (r.abrir && /^https:\/\/www\.google\.com\/maps\//.test(r.url || '')) openUrl(r.url, 'Google Maps'); return r.dice || r.error || 'No pude calcular la ruta.'; });
   }
   // «Prueba las notificaciones»: manda una notificación de prueba al celular y dice exactamente qué pasó
   if (/^(prueba|probar|proba) (las )?notificaciones( del celular| push)?$/.test(s)) {

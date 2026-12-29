@@ -188,6 +188,13 @@ class Comandos {
     // Juegos gratis y precios («avísame cuando X baje de precio»): antes que los recordatorios, que también usan «avísame»
     // Gastos e ingresos: «gasté 18 mil en almuerzo», «me pagaron 200 mil», «¿cuánto llevo este mes?»
     if (_gastos.hasMatch(s)) return '${(await Nube.gastos(texto))['dice'] ?? 'La nube no confirmó nada: di «mis gastos de hoy» antes de repetirlo.'}';
+    // Cómo llegar: «¿cómo llego a la UCC?», «llévame al Parque del Agua» (abre Google Maps)
+    if (_rutas.hasMatch(s)) {
+      final r = await Nube.rutas(texto);
+      final url = '${r['url'] ?? ''}';
+      if (r['abrir'] == true && url.startsWith('https://www.google.com/maps/')) await _abrir(url);
+      return '${r['dice'] ?? 'No pude calcular la ruta.'}';
+    }
     // «¿Cómo va SICA?», «¿cómo van mis proyectos?»: GitHub, la demo y los pendientes del cerebro
     if (_proyectos.hasMatch(s)) return '${(await Nube.proyectos(texto))['dice'] ?? 'No pude revisar el proyecto.'}';
     // Noticias: solo de tus temas (trap argentino, rock, cine de ciencia ficción, videojuegos)
@@ -510,6 +517,7 @@ class Comandos {
   static final _gastos = RegExp(r'^(gaste|pague|compre|me gaste|me toco pagar|anota (un )?gasto( de)?|registra (un )?gasto( de)?|me pagaron|recibi|cobre|'
       r'me consignaron|me transfirieron|gane)\b.*(\d|\b(mil|millon|millones|quinientos|cien)\b)|\b(cuanto (llevo|he gastado|gaste|gastado|me he gastado)|'
       r'en que (gasto|he gastado|gaste|me gasto) mas|mis gastos|ultimo gasto|resumen de (mis )?gastos|mis ingresos|cuanto (me han pagado|me pagaron|he ganado|gane|he cobrado))\b');
+  static final _rutas = RegExp(r'^((como (llego|llegar|me voy|hago para llegar)|cuanto (me )?(demoro|tardo|me tardo|se demora|hay)|que tan (lejos|cerca) (esta|queda)|a que distancia (esta|queda)|llevame|abre la ruta|muestrame (como llegar|la ruta)|navega)\b.*\b(a|al|a la|hasta|hacia)\s+\S|(que tan (lejos|cerca)|a que distancia) (esta|queda) \S)');
   static final _proyectos = RegExp(r'^(como (va|van)|como vamos con|en que va|estado (del proyecto|de)) (el proyecto |mi proyecto |mis proyectos|los proyectos)?(?!(el |la |mi )?(dolar|clima|tiempo|dia|semana|mes|partido|trafico|cosa|todo)\b)');
   static final _noticias =RegExp(r'\b(noticias|novedades|titulares|que hay de nuevo (de|en|sobre))\b');
   static final _juegosNube =RegExp(r'\b(juegos? gratis|regalan|regalando|en oferta|baje de precio|bajen de precio|tenga descuento|'

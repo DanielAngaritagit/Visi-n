@@ -121,6 +121,11 @@ class Nube {
 
   /// Gastos e ingresos por voz: {dice}
   static Future<Map<String, dynamic>> gastos(String texto) => _post('/api/gastos', {'texto': texto});
+  /// Cómo llegar desde donde estés: {dice, url?, abrir?} (abrir: «llévame a…» → Google Maps)
+  static Future<Map<String, dynamic>> rutas(String texto) async {
+    final u = await _dondeEstoy();
+    return _post('/api/rutas', {'texto': texto, if (u != null) ...{'lat': u.latitude, 'lon': u.longitude}});
+  }
   /// «¿Cómo va SICA?», «¿cómo van mis proyectos?»: {dice}
   static Future<Map<String, dynamic>> proyectos(String texto) => _post('/api/proyectos', {'texto': texto});
   /// Gmail y Drive, solo lectura: {dice, url?}

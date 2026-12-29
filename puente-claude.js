@@ -1210,6 +1210,11 @@ http.createServer(async (req, res) => {
       const { lat, lon } = await readBody(req); // dónde estás (para el clima), si el navegador lo dio
       return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente/resumen', { lat, lon }).catch(e => ({ dice: e.message }))));
     }
+    // Cómo llegar desde la Visión local (la nube consulta OpenStreetMap; lat/lon si el navegador los dio)
+    if (req.method === 'POST' && req.url === '/rutas') {
+      const { texto, lat, lon } = await readBody(req);
+      return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente/rutas', { texto, lat, lon }).catch(e => ({ dice: e.message }))));
+    }
     // «Revisión semanal» desde la Visión local (la arma la nube)
     if (req.method === 'POST' && req.url === '/semana') {
       return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente/semana', {}).catch(e => ({ dice: e.message }))));
