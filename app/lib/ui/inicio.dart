@@ -72,10 +72,25 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     _reloj = Timer.periodic(Duration(seconds: _celular ? 30 : 15), (_) => _revisarMotor());
     Nube.conectar(_celular ? 'android' : 'escritorio');
     // El nombre de tus Ajustes («Daniel») para los próximos saludos, igual en el celular y en el PC
-    Nube.nombrePreferido().then((n) { if (n != null && n != Sesion.nombre) Sesion.usarNombre(n); });
+    // Si la sesión venció se dice claro (y el menú ofrece «Iniciar sesión»), en vez de errores 401 sueltos
+    final revision = Nube.revisarSesion().then((r) async {
+      final (vigente, n) = r;
+      if (!vigente) {
+        Nube.desconectar();
+        await Sesion.vencio();
+        if (mounted) {
+          setState(() => _dispositivos = []);
+          _sistema('🔑 Tu sesión en la nube venció. Toca ⋮ › Iniciar sesión para volver a conectar tus dispositivos y las notificaciones.');
+        }
+      } else if (n != null && n != Sesion.nombre) {
+        Sesion.usarNombre(n);
+      }
+    });
     if (_celular) {
       Celular.cargarApps();
-      Push.iniciar(_notificacion, avisar: (p) { if (mounted) _sistema('🔔 $p'); }).then((problema) { if (problema != null && mounted) _sistema('🔔 $problema'); });
+      // Después de revisar la sesión: con la sesión vencida no hay a quién registrar (ya se avisó arriba)
+      revision.then((_) => Push.iniciar(_notificacion, avisar: (p) { if (mounted) _sistema('🔔 $p'); }))
+          .then((problema) { if (problema != null && mounted) _sistema('🔔 $problema'); });
     } else {
       launchAtStartup.isEnabled().then((v) => setState(() => _alArrancar = v));
       try {

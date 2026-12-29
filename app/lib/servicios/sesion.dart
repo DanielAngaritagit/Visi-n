@@ -127,6 +127,15 @@ class Sesion {
     await _almacen.write(key: 'nombre', value: n);
   }
 
+  /// La nube ya no reconoce la sesión (venció o se cerró desde otro lado): se olvida aquí sin llamar a la
+  /// nube, para que el menú ofrezca «Iniciar sesión» de una vez
+  static Future<void> vencio() async {
+    token = null;
+    email = null;
+    await _almacen.delete(key: 'token');
+    await _almacen.delete(key: 'email');
+  }
+
   static Future<void> cerrar() async {
     if (token != null) {
       await http.delete(Uri.parse('$nubeUrl/api/sesion'), headers: cabeceras).catchError((_) => http.Response('', 500));

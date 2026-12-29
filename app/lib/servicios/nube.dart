@@ -57,15 +57,17 @@ class Nube {
     return j;
   }
 
-  /// Tu nombre de los Ajustes de Visión («Daniel»), para saludarte igual que en el PC; null si no hay
-  static Future<String?> nombrePreferido() async {
-    if (!Sesion.activa) return null;
+  /// Al abrir: ¿la nube reconoce la sesión? (false solo si respondió 401) y tu nombre de los Ajustes
+  /// («Daniel»), para saludarte igual que en el PC. Sin conexión: (true, null), se sigue como si nada.
+  static Future<(bool vigente, String? nombre)> revisarSesion() async {
+    if (!Sesion.activa) return (true, null);
     try {
       final r = await http.get(Uri.parse('$nubeUrl/api/ajustes'), headers: Sesion.cabeceras).timeout(const Duration(seconds: 60));
+      if (r.statusCode == 401) return (false, null);
       final n = '${(jsonDecode(utf8.decode(r.bodyBytes)) as Map)['name'] ?? ''}'.trim();
-      return r.statusCode == 200 && n.isNotEmpty ? n : null;
+      return (true, r.statusCode == 200 && n.isNotEmpty ? n : null);
     } catch (_) {
-      return null;
+      return (true, null);
     }
   }
 
@@ -166,6 +168,7 @@ class Nube {
           .post(Uri.parse('$nubeUrl/api/push/registrar'), headers: Sesion.cabeceras, body: jsonEncode({'token': token}))
           .timeout(const Duration(seconds: 60));
       if (r.statusCode == 200) return null;
+      if (r.statusCode == 401) return 'Tu sesión venció: toca ⋮ › Iniciar sesión para volver a recibir notificaciones.';
       return 'La nube no registró este celular para notificaciones (error ${r.statusCode}).';
     } catch (e) {
       return 'No pude registrar este celular para notificaciones: $e';

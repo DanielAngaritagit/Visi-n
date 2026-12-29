@@ -114,13 +114,23 @@ async function createSession(tokenHash, email, agent, days) {
   await q('INSERT INTO sesiones (token_hash, email, expira, agente) VALUES ($1, $2, $3, $4)', [tokenHash, email, expira, agent]);
 }
 
-async function sessionEmail(tokenHash) {
+// La sesión se renueva sola mientras la uses: si le quedan menos de `dias - 1` días vuelve a durar `dias`
+// (como mucho una escritura al día). Antes vencía a los 30 días aunque usaras Visión a diario.
+async function sessionEmail(tokenHash, dias = 30) {
   if (!pool) {
     const s = mem.sesiones.get(tokenHash);
-    return s && s.expira > new Date() ? s.email : null;
+    if (!s || s.expira <= new Date()) return null;
+    if (s.expira - Date.now() < (dias - 1) * 864e5) s.expira = new Date(Date.now() + dias * 864e5);
+    return s.email;
   }
-  const r = await q('SELECT email FROM sesiones WHERE token_hash = $1 AND expira > now()', [tokenHash]);
-  return r.rows[0]?.email || null;
+  const r = await q('SELECT email, expira FROM sesiones WHERE token_hash = $1 AND expira > now()', [tokenHash]);
+  const s = r.rows[0];
+  if (!s) return null;
+  if (new Date(s.expira) - Date.now() < (dias - 1) * 864e5) {
+    await q('UPDATE sesiones SET expira = $2 WHERE token_hash = $1', [tokenHash, new Date(Date.now() + dias * 864e5)])
+      .catch(e => console.error('No pude renovar la sesión:', e.message));
+  }
+  return s.email;
 }
 
 async function deleteSession(tokenHash) {

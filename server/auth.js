@@ -43,7 +43,8 @@ async function login(credential, userAgent) {
   const email = await verifyGoogle(credential);
   const token = crypto.randomBytes(32).toString('base64url');
   await db.createSession(sha256(token), email, String(userAgent || '').slice(0, 200), env.SESSION_DAYS);
-  return { email, token, setCookie: cookie(token, env.SESSION_DAYS * 86400) };
+  // La cookie dura un año: quien decide si la sesión sigue vigente es la base, que se renueva con el uso
+  return { email, token, setCookie: cookie(token, 365 * 86400) };
 }
 
 function requestToken(req) {
@@ -54,7 +55,7 @@ function requestToken(req) {
 async function currentEmail(req) {
   const token = requestToken(req);
   if (!token || token.length > 100) return null;
-  return db.sessionEmail(sha256(token));
+  return db.sessionEmail(sha256(token), env.SESSION_DAYS);
 }
 
 async function logout(req) {
