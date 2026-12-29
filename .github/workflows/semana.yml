@@ -1,0 +1,27 @@
+# Revisión semanal: los domingos a las 7:00 p. m. (hora de Colombia) despierta a Visión en Render, que manda la
+# revisión como notificación al celular y la deja como nota en el cerebro (Visión/Revisiones).
+# Usa el mismo secreto CRON_TOKEN del resumen del día. También se puede lanzar a mano (Run workflow).
+name: Revisión semanal
+
+on:
+  schedule:
+    - cron: '0 0 * * 1' # lunes 00:00 UTC = domingo 7:00 p. m. en Colombia
+  workflow_dispatch:
+
+jobs:
+  semana:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mandar la revisión al celular
+        env:
+          CRON_TOKEN: ${{ secrets.CRON_TOKEN }}
+        run: |
+          if [ -z "$CRON_TOKEN" ]; then echo "Falta el secreto CRON_TOKEN en el repositorio."; exit 1; fi
+          # Render puede tardar ~1 minuto en despertar: hasta 3 intentos
+          for intento in 1 2 3; do
+            respuesta=$(curl -s -m 120 -w '\n%{http_code}' -X POST -H "Authorization: Bearer $CRON_TOKEN" https://vision-rs2t.onrender.com/api/cron/semana) && \
+            codigo=$(echo "$respuesta" | tail -n1) && echo "$respuesta" | head -n -1
+            if [ "$codigo" = "200" ]; then exit 0; fi
+            echo "Intento $intento: respuesta $codigo"; sleep 20
+          done
+          exit 1

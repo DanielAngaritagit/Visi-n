@@ -23,8 +23,9 @@ const fechaCorta = s => {
   return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString('es-CO', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 };
 
-async function ajustes(email) { return db.getSettings(email).catch(() => ({})); }
-async function guardar(email, cambios) { await db.saveSettings(email, { ...await ajustes(email), ...cambios }); }
+// Sin catch: si Neon no responde, es mejor fallar que tomar «sin ajustes» y luego guardar alertas vacías encima de las reales
+async function ajustes(email) { return db.getSettings(email); }
+async function guardar(email, cambios) { await db.mergeSettings(email, cambios); }
 
 /* ---------- Juegos gratis (GamerPower) ---------- */
 async function gratisAhora() {
@@ -212,9 +213,19 @@ async function revisar(email, enviar) {
   }
   v.fallas = v.fallas.slice(-200);
 
-  await guardar(email, { vigilancia: v, alertas_precio: alertas });
+  // Más de 5 avisos: el resto va junto en uno solo (antes se descartaban y ya quedaban como vistos)
+  if (avisos.length > 5) {
+    const resto = avisos.splice(4);
+    avisos.push({ titulo: `🔔 ${resto.length} avisos más`, texto: resto.map(x => x.titulo).join(' · ').slice(0, 480), datos: {} });
+  }
   let enviados = 0;
-  for (const aviso of avisos.slice(0, 5)) enviados += await enviar(aviso);
+  for (const aviso of avisos) enviados += await enviar(aviso);
+  // Si ninguno llegó al celular, NO se marcan como vistos: se reintentan en la próxima revisión
+  if (avisos.length && !enviados) {
+    errores.push('ningún aviso llegó al celular: quedan para la próxima revisión');
+    return { avisos: avisos.map(x => x.titulo), enviados, errores };
+  }
+  await guardar(email, { vigilancia: v, alertas_precio: alertas });
   return { avisos: avisos.map(x => x.titulo), enviados, errores };
 }
 

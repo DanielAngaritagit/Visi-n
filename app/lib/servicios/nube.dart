@@ -88,6 +88,14 @@ class Nube {
     return '${(jsonDecode(utf8.decode(r.bodyBytes)) as Map)['dice']}';
   }
 
+  /// «Revisión semanal»: tareas, agenda de 7 días, gastos y pendientes del cerebro: {dice}
+  static Future<String> semana() async {
+    if (!Sesion.activa) return 'Inicia sesión con Google (menú ⋮) para tu revisión semanal.';
+    final r = await http.get(Uri.parse('$nubeUrl/api/semana'), headers: Sesion.cabeceras).timeout(const Duration(seconds: 70));
+    final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map;
+    return '${j['dice'] ?? j['error'] ?? 'No pude armar la revisión.'}';
+  }
+
   /// YouTube Music con tu cuenta ({accion, cancion?, playlist?, nombre?}) y tus contactos ({nombre}): {dice, url?, contacto?}
   static Future<Map<String, dynamic>> musica(Map<String, dynamic> datos) => _post('/api/musica', datos);
   static Future<Map<String, dynamic>> contacto(String nombre) => _post('/api/contacto', {'nombre': nombre});
@@ -104,14 +112,35 @@ class Nube {
 
   /// Gastos e ingresos por voz: {dice}
   static Future<Map<String, dynamic>> gastos(String texto) => _post('/api/gastos', {'texto': texto});
+  /// «¿Cómo va SICA?», «¿cómo van mis proyectos?»: {dice}
+  static Future<Map<String, dynamic>> proyectos(String texto) => _post('/api/proyectos', {'texto': texto});
   /// Gmail y Drive, solo lectura: {dice, url?}
   static Future<Map<String, dynamic>> correo(String texto) => _post('/api/correo', {'texto': texto});
   /// Noticias solo de tus temas: {dice}
   static Future<Map<String, dynamic>> noticias(String texto) => _post('/api/noticias', {'texto': texto});
   static Future<Map<String, dynamic>> _post(String ruta, Map<String, dynamic> datos) async {
     if (!Sesion.activa) return {'dice': 'Inicia sesión con Google (menú ⋮) para usar esto.'};
-    final r = await http.post(Uri.parse('$nubeUrl$ruta'), headers: Sesion.cabeceras, body: jsonEncode(datos)).timeout(const Duration(seconds: 60));
-    return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+    final http.Response r;
+    try {
+      r = await http.post(Uri.parse('$nubeUrl$ruta'), headers: Sesion.cabeceras, body: jsonEncode(datos)).timeout(const Duration(seconds: 60));
+    } on TimeoutException {
+      // La nube pudo hacerlo aunque no alcanzara a responder: repetirlo podría duplicarlo
+      throw Exception('La nube tardó en responder (estaba despertando) y no sé si alcancé a hacerlo. Revisa antes de repetirlo.');
+    }
+    return _respuesta(r);
+  }
+
+  /// Una respuesta de la nube que no es 200 nunca se toma como éxito (antes la app decía «Listo.» sin guardar nada).
+  static Map<String, dynamic> _respuesta(http.Response r) {
+    Map<String, dynamic> j;
+    try {
+      j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+    } catch (_) {
+      j = {};
+    }
+    if (r.statusCode == 401) throw Exception('Tu sesión venció: vuelve a iniciar sesión con Google (menú ⋮). No se guardó nada.');
+    if (r.statusCode != 200) throw Exception('${j['error'] ?? 'La nube falló (error ${r.statusCode})'}. No se guardó nada.');
+    return j;
   }
 
   /// Token de Firebase de este celular, para que la nube le mande notificaciones push
@@ -136,8 +165,9 @@ class Nube {
     final r = await http
         .post(Uri.parse('$nubeUrl/api/recordatorio'),
             headers: {...Sesion.cabeceras, if (Platform.isAndroid) 'X-Vision-Dispositivo': 'android'}, body: jsonEncode({'texto': texto}))
-        .timeout(const Duration(seconds: 60)); // Render gratis puede tardar en despertar
-    return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+        .timeout(const Duration(seconds: 60), onTimeout: () => throw Exception(
+            'La nube tardó en responder y no sé si quedó creado: pregúntame «¿qué recordatorios tengo?» antes de repetirlo.')); // Render gratis puede tardar en despertar
+    return _respuesta(r);
   }
 
   // «Anota que…»
@@ -212,11 +242,16 @@ class Nube {
     if (_anotar.hasMatch(normalizado)) {
       final nota = texto.trim().replaceFirst(
           RegExp(r'^.*?\b(anota|apunta|guarda|recuerda|recuérdame|recuerdame|apúntame|apuntame|anótame|anotame)\b(\s+(que|esto|en mi cerebro|lo siguiente)\b)?[:,]?\s*', caseSensitive: false), '');
-      final r = await http.post(Uri.parse('$nubeUrl/api/cerebro/pendiente'), headers: Sesion.cabeceras, body: jsonEncode({'texto': nota.isEmpty ? texto : nota}));
-      if (r.statusCode != 200) throw Exception('No pude guardar la anotación.');
+      final r = await http
+          .post(Uri.parse('$nubeUrl/api/cerebro/pendiente'), headers: Sesion.cabeceras, body: jsonEncode({'texto': nota.isEmpty ? texto : nota}))
+          .timeout(const Duration(seconds: 60), onTimeout: () => throw Exception('La nube tardó en responder y no sé si quedó anotado. Revisa Visión/Capturas antes de repetirlo.'));
+      if (r.statusCode == 401) throw Exception('Tu sesión venció: vuelve a iniciar sesión con Google (menú ⋮). No anoté nada.');
+      if (r.statusCode != 200) throw Exception('No pude guardar la anotación (error ${r.statusCode}).');
       return ('Anotado: «${nota.isEmpty ? texto : nota}». Tu PC está apagado; quedará en tu cerebro (Visión/Capturas) en cuanto lo enciendas.', 'Cerebro · en espera');
     }
     // Claude en la nube (modo conversación, con tu suscripción); si no está configurado o falla, Gemini
+    // (y se dice por qué en la etiqueta: si vence el token de Claude, no debe pasar desapercibido)
+    String fallaClaude;
     try {
       final r = await http
           .post(Uri.parse('$nubeUrl/api/claude'), headers: Sesion.cabeceras, body: jsonEncode({'texto': texto}))
@@ -225,7 +260,10 @@ class Nube {
       if (r.statusCode == 200 && '${j['dice'] ?? ''}'.trim().isNotEmpty) {
         return ('${j['dice']}', 'Claude · nube${(j['notas'] ?? 0) > 0 ? ' · ${j['notas']} notas' : ''}');
       }
-    } catch (_) {}
+      fallaClaude = '${j['error'] ?? 'error ${r.statusCode}'}';
+    } catch (e) {
+      fallaClaude = e is TimeoutException ? 'tardó demasiado' : 'sin conexión';
+    }
     final (c, previos) = await (
       http.get(Uri.parse('$nubeUrl/api/cerebro/contexto?q=${Uri.encodeQueryComponent(texto)}'), headers: Sesion.cabeceras)
           .timeout(const Duration(seconds: 20)),
@@ -238,6 +276,7 @@ class Nube {
         'El PC de Daniel está apagado y respondes tú con una copia de su Segundo Cerebro (estas notas): analiza y aconseja '
         'a partir de ellas, di de qué nota sale cada dato y, si algo no está, dilo; para lo demás puedes buscar en Google. '
         'No puedes editar las notas (si te pide anotar algo, que diga «anota que…»). '
+        'Tampoco puedes anotar gastos: si te cuenta que gastó algo, dile que lo diga así: «gasté 18 mil en almuerzo». '
         'Los mensajes anteriores son la conversación reciente con Daniel (en cualquiera de sus dispositivos): úsala para '
         'entender preguntas de seguimiento («¿y eso?», «¿cuánto cuesta?») y lo que ya hablaron.\n\n'
         '${notas.map((n) => '=== ${n['ruta']} ===\n${n['contenido']}').join('\n\n')}';
@@ -263,7 +302,10 @@ class Nube {
     }
     final partes = (j['candidates']?[0]?['content']?['parts'] as List?) ?? [];
     final respuesta = partes.map((p) => p['text'] ?? '').join().trim();
-    return (respuesta.isEmpty ? '…' : respuesta, 'Gemini · copia del cerebro (${notas.length} nota${notas.length == 1 ? '' : 's'})');
+    return (
+      respuesta.isEmpty ? '…' : respuesta,
+      'Gemini · copia del cerebro (${notas.length} nota${notas.length == 1 ? '' : 's'}) · Claude no respondió: $fallaClaude'
+    );
   }
 
   /// Se conecta a la central y se reconecta solo si se cae (Render gratis puede tardar en despertar)

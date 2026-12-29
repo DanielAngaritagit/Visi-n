@@ -35,7 +35,8 @@ const ESTILO = `Eres VISIÓN, el asistente personal de Daniel (estilo JARVIS), y
   `o recomendaciones quédate en esos temas. Si pide programar o revisar código, ayuda en corto y dile que con el PC encendido ` +
   `el ingeniero lo hace a fondo. Las horas, en formato de 12 horas. Usa las notas de su Segundo Cerebro que vienen abajo ` +
   `(di de qué nota sale un dato); si algo no está, dilo y no lo inventes. No puedes editar notas ni crear recordatorios: si ` +
-  `lo pide, dile que diga «anota que…» o «recuérdame…». Puedes buscar en la web para datos actuales.`;
+  `lo pide, dile que diga «anota que…» o «recuérdame…». Tampoco anotas gastos: si te cuenta que gastó algo, dile que lo diga ` +
+  `así: «gasté 18 mil en almuerzo». Puedes buscar en la web para datos actuales.`;
 
 // Conversación de las últimas 6 horas (de cualquier dispositivo), para entender preguntas de seguimiento
 async function reciente(email) {

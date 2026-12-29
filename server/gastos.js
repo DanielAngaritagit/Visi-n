@@ -100,12 +100,18 @@ async function orden(email, texto) {
     if (m.monto > 50e6) return { dice: `¿${pesos(m.monto)}? Me parece mucho; repítemelo para no anotar mal.` };
     const descripcion = descripcionDe(m.resto) || (ingreso ? 'ingreso' : 'gasto');
     const categoria = ingreso ? 'ingresos' : categoriaDe(descripcion);
-    await db.addMovimiento(email, { tipo: ingreso ? 'ingreso' : 'gasto', monto: m.monto, categoria, descripcion: descripcion.slice(0, 200) });
-    const mes = await db.movimientos(email, inicioMes());
-    const total = mes.filter(x => x.tipo === (ingreso ? 'ingreso' : 'gasto')).reduce((a, x) => a + Number(x.monto), 0);
+    // «…la cena de ayer»: cuenta para ayer (al mediodía), no para hoy
+    const deAyer = /\bayer\b/.test(s);
+    const fecha = deAyer ? new Date(inicioDia(1).getTime() + 12 * 3600000) : new Date();
+    await db.addMovimiento(email, { tipo: ingreso ? 'ingreso' : 'gasto', monto: m.monto, categoria, descripcion: descripcion.slice(0, 200), fecha });
+    // El total del mes es un extra: si esa consulta falla, el gasto YA quedó anotado y así se dice
+    const total = await db.movimientos(email, inicioMes())
+      .then(mes => mes.filter(x => x.tipo === (ingreso ? 'ingreso' : 'gasto')).reduce((a, x) => a + Number(x.monto), 0))
+      .catch(e => { console.error('Gastos: no pude sumar el mes:', e.message); return null; });
+    const llevas = total == null ? '' : ` Este mes llevas ${pesos(total)} en ${ingreso ? 'ingresos' : 'gastos'}.`;
     return { dice: ingreso
-      ? `Anotado: te pagaron ${pesos(m.monto)} (${descripcion}). Este mes llevas ${pesos(total)} en ingresos.`
-      : `Anotado: ${pesos(m.monto)} en ${descripcion} (${nom(categoria)}). Este mes llevas ${pesos(total)} en gastos.` };
+      ? `Anotado: te pagaron ${pesos(m.monto)} (${descripcion}).${llevas}`
+      : `Anotado${deAyer ? ' para ayer' : ''}: ${pesos(m.monto)} en ${descripcion} (${nom(categoria)}).${llevas}` };
   }
 
   // Consultas

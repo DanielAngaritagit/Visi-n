@@ -176,6 +176,10 @@ class Comandos {
       return 'Abrí Google en el navegador: elige tu cuenta y marca todas las casillas. Cuando diga «Google conectado», vuelve aquí.';
     }
 
+    // «Revisión semanal»: tareas hechas y pendientes, agenda de 7 días, gastos y pendientes del cerebro
+    if (RegExp(r'^(revision semanal|mi revision semanal|revision de (la|mi) semana|como me fue (esta|en la) semana|resumen de (la|mi) semana|resumen semanal|como va mi semana|que tengo (para )?esta semana)( vision)?$').hasMatch(s)) {
+      return Nube.semana();
+    }
     // «Buenos días, Visión»: clima, eventos de hoy, tareas, dólar y el pendiente más urgente
     if (RegExp(r'^(buenos dias|buen dia|resumen del dia|mi resumen del dia|como esta mi dia|que tengo (para )?hoy|que hay para hoy)( vision)?$').hasMatch(s)) {
       return Nube.resumen();
@@ -183,7 +187,9 @@ class Comandos {
 
     // Juegos gratis y precios («avísame cuando X baje de precio»): antes que los recordatorios, que también usan «avísame»
     // Gastos e ingresos: «gasté 18 mil en almuerzo», «me pagaron 200 mil», «¿cuánto llevo este mes?»
-    if (_gastos.hasMatch(s)) return '${(await Nube.gastos(texto))['dice'] ?? 'Listo.'}';
+    if (_gastos.hasMatch(s)) return '${(await Nube.gastos(texto))['dice'] ?? 'La nube no confirmó nada: di «mis gastos de hoy» antes de repetirlo.'}';
+    // «¿Cómo va SICA?», «¿cómo van mis proyectos?»: GitHub, la demo y los pendientes del cerebro
+    if (_proyectos.hasMatch(s)) return '${(await Nube.proyectos(texto))['dice'] ?? 'No pude revisar el proyecto.'}';
     // Noticias: solo de tus temas (trap argentino, rock, cine de ciencia ficción, videojuegos)
     if (_noticias.hasMatch(s)) return '${(await Nube.noticias(texto))['dice'] ?? 'No encontré noticias.'}';
     if (_juegosNube.hasMatch(s)) return '${(await Nube.juegos(texto))['dice'] ?? 'Listo.'}';
@@ -200,7 +206,7 @@ class Comandos {
       final r = await Nube.recordatorio(texto);
       if (r['alarma'] is Map && !await Celular.alarma(r['alarma'])) return 'No pude crear la alarma: tu celular no tiene una app de reloj compatible.';
       if (r['temporizador'] is Map && !await Celular.temporizador(r['temporizador'])) return 'No pude crear el temporizador en el reloj del celular.';
-      return '${r['dice'] ?? 'Listo.'}';
+      return '${r['dice'] ?? 'La nube no confirmó el recordatorio.'}';
     }
 
     // «Pon música para jugar», «reproduce la playlist videojuegos»: tu playlist de juegos en Brave, en el PC
@@ -504,6 +510,7 @@ class Comandos {
   static final _gastos = RegExp(r'^(gaste|pague|compre|me gaste|me toco pagar|anota (un )?gasto( de)?|registra (un )?gasto( de)?|me pagaron|recibi|cobre|'
       r'me consignaron|me transfirieron|gane)\b.*(\d|\b(mil|millon|millones|quinientos|cien)\b)|\b(cuanto (llevo|he gastado|gaste|gastado|me he gastado)|'
       r'en que (gasto|he gastado|gaste|me gasto) mas|mis gastos|ultimo gasto|resumen de (mis )?gastos|mis ingresos|cuanto (me han pagado|me pagaron|he ganado|gane|he cobrado))\b');
+  static final _proyectos = RegExp(r'^(como (va|van)|como vamos con|en que va|estado (del proyecto|de)) (el proyecto |mi proyecto |mis proyectos|los proyectos)?(?!(el |la |mi )?(dolar|clima|tiempo|dia|semana|mes|partido|trafico|cosa|todo)\b)');
   static final _noticias =RegExp(r'\b(noticias|novedades|titulares|que hay de nuevo (de|en|sobre))\b');
   static final _juegosNube =RegExp(r'\b(juegos? gratis|regalan|regalando|en oferta|baje de precio|bajen de precio|tenga descuento|'
       r'vigila(r|ndo|s)? (el )?precio|alertas? de precio|deja de vigilar|ya no vigiles|estas vigilando|que vigilas|ofertas de)\b');

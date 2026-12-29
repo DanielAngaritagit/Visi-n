@@ -13,6 +13,8 @@ const servicios = require('./servicios');
 const google = require('./google');
 const push = require('./push');
 const resumen = require('./resumen');
+const semana = require('./semana');
+const proyectos = require('./proyectos');
 const vigilancia = require('./vigilancia');
 const noticias = require('./noticias');
 const claude = require('./claude');
@@ -168,13 +170,26 @@ async function api(req, res, pathname) {
     if (!cronOk()) return json(res, 401, { error: 'Token no válido.' });
     const r = await resumen.armar(env.ALLOWED_EMAIL);
     const enviados = await push.enviar(env.ALLOWED_EMAIL, { titulo: r.titulo, texto: r.corto || r.dice, datos: { accion: 'resumen' } });
-    return json(res, 200, { enviados, motivo: push.motivo() });
+    // 502 si no llegó a ningún celular: así GitHub Actions marca el flujo en rojo y te avisa por correo
+    return json(res, enviados ? 200 : 502, { enviados, motivo: push.motivo() });
+  }
+  // Revisión semanal (domingos 7 p. m.): notificación al celular y nota en el cerebro (la escribe el PC al conectarse)
+  if (pathname === '/api/cron/semana' && req.method === 'POST') {
+    if (!cronOk()) return json(res, 401, { error: 'Token no válido.' });
+    const r = await semana.armar(env.ALLOWED_EMAIL);
+    let nota = true;
+    await db.addPending(env.ALLOWED_EMAIL, r.nota, r.ruta).catch(e => { nota = false; console.error('Revisión semanal: no pude guardar la nota:', e.message); });
+    if (nota) agente.sendPending().catch(e => console.error('No pude mandar los pendientes al PC:', e.message));
+    const enviados = await push.enviar(env.ALLOWED_EMAIL, { titulo: r.titulo, texto: r.corto, datos: { accion: 'semana' } });
+    // 502 si no llegó a ningún celular: GitHub Actions lo marca en rojo y te avisa por correo (si reintenta,
+    // la nota se repite con la misma ruta y el PC solo la reescribe)
+    return json(res, enviados ? 200 : 502, { enviados, nota, motivo: push.motivo() });
   }
   // Vigilancia (cada ~3 horas de día): juegos gratis nuevos, rebajas de los juegos que vigilas y fallos de GitHub/Render
   if (pathname === '/api/cron/vigilar' && req.method === 'POST') {
     if (!cronOk()) return json(res, 401, { error: 'Token no válido.' });
     const r = await vigilancia.revisar(env.ALLOWED_EMAIL, aviso => push.enviar(env.ALLOWED_EMAIL, aviso));
-    return json(res, 200, { ...r, motivo: push.motivo() });
+    return json(res, r.avisos.length && !r.enviados ? 502 : 200, { ...r, motivo: push.motivo() });
   }
   // «¿Qué juegos gratis hay?», «avísame cuando X baje de precio»… desde la Visión local (mismo token del agente)
   if (pathname === '/api/agente/juegos' && req.method === 'POST') {
@@ -201,6 +216,16 @@ async function api(req, res, pathname) {
     if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
     const { lat, lon } = await readJson(req, 1024).catch(() => ({}));
     return json(res, 200, await resumen.armar(env.ALLOWED_EMAIL, { lat, lon }));
+  }
+  if (pathname === '/api/agente/proyectos' && req.method === 'POST') {
+    if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
+    const { texto } = await readJson(req, 8 * 1024);
+    return json(res, 200, (await proyectos.orden(String(texto || '').slice(0, 300))) || { dice: 'Dime el nombre del proyecto: «¿cómo va SICA?».' });
+  }
+  if (pathname === '/api/agente/semana' && req.method === 'POST') {
+    if (!agente.tokenOk(String(req.headers.authorization || '').replace(/^Bearer /, ''))) return json(res, 401, { error: 'Token no válido.' });
+    const { dice } = await semana.armar(env.ALLOWED_EMAIL);
+    return json(res, 200, { dice });
   }
   // Avisos del PC al celular («🌡️ El PC se calentó…»), con el mismo token del agente
   if (pathname === '/api/agente/aviso' && req.method === 'POST') {
@@ -268,6 +293,11 @@ async function api(req, res, pathname) {
     const q = new URL(req.url, 'http://localhost').searchParams;
     return json(res, 200, await resumen.armar(email, { lat: q.get('lat'), lon: q.get('lon') }));
   }
+  // «Revisión semanal», «¿cómo me fue esta semana?»
+  if (pathname === '/api/semana' && req.method === 'GET') {
+    const { dice, corto, titulo } = await semana.armar(email);
+    return json(res, 200, { dice, corto, titulo });
+  }
   // Claude con el PC apagado (modo conversación; si no está configurado, el cliente usa Gemini)
   if (pathname === '/api/claude' && req.method === 'POST') {
     const { texto, profundo } = await readJson(req, 16 * 1024);
@@ -292,6 +322,11 @@ async function api(req, res, pathname) {
   if (pathname === '/api/noticias' && req.method === 'POST') {
     const { texto } = await readJson(req, 8 * 1024);
     return json(res, 200, await noticias.orden(String(texto || '').slice(0, 300)));
+  }
+  // «¿Cómo va SICA?», «¿cómo van mis proyectos?» (GitHub, la demo y los pendientes del cerebro)
+  if (pathname === '/api/proyectos' && req.method === 'POST') {
+    const { texto } = await readJson(req, 8 * 1024);
+    return json(res, 200, (await proyectos.orden(String(texto || '').slice(0, 300))) || { dice: 'Dime el nombre del proyecto: «¿cómo va SICA?».' });
   }
   if (pathname === '/api/juegos' && req.method === 'POST') {
     const { texto } = await readJson(req, 8 * 1024);
@@ -320,8 +355,9 @@ async function api(req, res, pathname) {
     const { texto } = await readJson(req, 8 * 1024);
     if (typeof texto !== 'string' || !texto.trim()) return json(res, 400, { error: 'Falta el texto.' });
     await db.addPending(email, texto.trim().slice(0, 4000));
-    agente.sendPending().catch(() => {});
-    return json(res, 200, { ok: true, pendientes: (await db.pendingList()).length });
+    agente.sendPending().catch(e => console.error('No pude mandar los pendientes al PC:', e.message));
+    // Ya quedó guardado: si el conteo falla, no se responde error (el usuario lo repetiría y quedaría doble)
+    return json(res, 200, { ok: true, pendientes: await db.pendingList().then(l => l.length, () => null) });
   }
 
   // Lo que se hace en tu PC (Claude, cerebro, juegos, ventiladores…) viaja por el enlace con el agente
@@ -368,7 +404,7 @@ async function api(req, res, pathname) {
     const body = await readJson(req, 8 * 1024);
     const clean = {};
     for (const [k, type] of Object.entries(SETTINGS_KEYS)) if (typeof body[k] === type) clean[k] = type === 'string' ? body[k].slice(0, 200) : body[k];
-    await db.saveSettings(email, { ...await db.getSettings(email), ...clean }); // sin borrar lo que no viene (p. ej. tu última ubicación)
+    await db.mergeSettings(email, clean); // sin borrar lo que no viene (p. ej. tu última ubicación)
     return json(res, 200, clean);
   }
 

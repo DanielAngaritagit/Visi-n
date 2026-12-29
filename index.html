@@ -466,7 +466,8 @@ const SYSTEM = `Eres VISIÓN, un asistente personal estilo JARVIS: elegante, lea
   // Nunca fingir acciones: crear recordatorios, alarmas, tareas o abrir cosas lo hace Visión, no el modelo
   `No puedes crear recordatorios, alarmas, temporizadores, eventos ni tareas, dar «me gusta», tocar playlists ni abrir apps: ` +
   `NUNCA digas que lo hiciste ni que lo corregiste. ` +
-  `Si te lo piden, di que lo pidan así: «recuérdame en 5 minutos tomar agua», «pon una alarma a las 6» o «agrega a mis tareas…».`;
+  `Si te lo piden, di que lo pidan así: «recuérdame en 5 minutos tomar agua», «pon una alarma a las 6» o «agrega a mis tareas…». ` +
+  `Tampoco anotas gastos: si te cuenta que gastó algo, NUNCA digas «anotado»; dile que lo diga así: «gasté 18 mil en almuerzo».`;
 const RESEARCHER = `Eres el módulo de investigación de VISIÓN. Busca en Google la información actual y relevante para el último mensaje del usuario ` +
   `y entrega un informe en español con hechos concretos: datos, cifras, fechas, nombres y de dónde salen. ` +
   `No redactes la respuesta final; otro modelo la escribirá a partir de tu informe.`;
@@ -1154,6 +1155,8 @@ const CONECTA_GOOGLE_RX = /^(conecta(te|me)?|conectar(me|te)?|vincula(te|me)?|vi
 // Gastos e ingresos: «gasté 18 mil en almuerzo», «me pagaron 200 mil», «¿cuánto llevo este mes?»
 const GASTOS_RX = /^(gaste|pague|compre|me gaste|me toco pagar|anota (un )?gasto( de)?|registra (un )?gasto( de)?|me pagaron|recibi|cobre|me consignaron|me transfirieron|gane)\b.*(\d|\b(mil|millon|millones|quinientos|cien)\b)|\b(cuanto (llevo|he gastado|gaste|gastado|me he gastado)|en que (gasto|he gastado|gaste|me gasto) mas|mis gastos|ultimo gasto|resumen de (mis )?gastos|mis ingresos|cuanto (me han pagado|me pagaron|he ganado|gane|he cobrado))\b/;
 const CORREO_RX =/\b(correos?|emails?|e mails?|gmail|bandeja de entrada|me (llego|ha llegado|escribio|escribieron|mandaron|enviaron)|(en|de|del) (mi )?drive|que (documentos?|archivos?) (edite|modifique|toque))\b/;
+// «¿Cómo va SICA?», «¿cómo van mis proyectos?» (lo arma la nube con GitHub, la demo y el cerebro)
+const PROYECTOS_RX = /^(como (va|van)|como vamos con|en que va|estado (del proyecto|de)) (el proyecto |mi proyecto |mis proyectos|los proyectos)?(?!(el |la |mi )?(dolar|clima|tiempo|dia|semana|mes|partido|trafico|cosa|todo)\b)/;
 const NOTICIAS_RX =/\b(noticias|novedades|titulares|que hay de nuevo (de|en|sobre))\b/;
 const JUEGOS_RX =/\b(juegos? gratis|regalan|regalando|en oferta|baje de precio|bajen de precio|tenga descuento|vigila(r|ndo|s)? (el )?precio|alertas? de precio|deja de vigilar|ya no vigiles|estas vigilando|que vigilas|ofertas de)\b/;
 const RECORDATORIO_RX =/\b(recordatorios?|recuerdame|recordame|acuerdame|recordarme|agendame|alarma|despiertame|despertador|temporizador|cuenta regresiva|mis tareas|nueva tarea|una tarea|a tareas|no me dejes olvidar|que no se me olvide)\b|^agenda\b|^avisame (en|a las|manana|el|cuando)\b|\b(anota|apunta|pon|agrega|anade) (en|a) (mi |el )?(calendario|agenda)\b/;
@@ -1213,6 +1216,13 @@ function localCommand(t, retry = false) {
       ? fetch('/api/resumen' + (u ? `?lat=${u.lat}&lon=${u.lon}` : ''), { signal: AbortSignal.timeout(70000) }).then(r => r.json()).then(r => r.dice, () => 'La nube tardó demasiado (estaba despertando). Vuelve a pedírmelo.')
       : post('/resumen', u || {}).then(r => r.dice));
   }
+  // «Revisión semanal»: tareas hechas y pendientes, la agenda de 7 días, los gastos y los pendientes del cerebro
+  if (/^(revision semanal|mi revision semanal|revision de (la|mi) semana|como me fue (esta|en la) semana|resumen de (la|mi) semana|resumen semanal|como va mi semana|que tengo (para )?esta semana)( vision)?$/.test(s)) {
+    if (!CLOUD && !bridgeUp) return needBridge;
+    return CLOUD
+      ? fetch('/api/semana', { signal: AbortSignal.timeout(70000) }).then(r => r.json()).then(r => r.dice || r.error || 'No pude armar la revisión.', () => 'La nube tardó demasiado (estaba despertando). Vuelve a pedírmelo.')
+      : post('/semana', {}).then(r => r.dice);
+  }
   // «Prueba las notificaciones»: manda una notificación de prueba al celular y dice exactamente qué pasó
   if (/^(prueba|probar|proba) (las )?notificaciones( del celular| push)?$/.test(s)) {
     return CLOUD
@@ -1222,21 +1232,24 @@ function localCommand(t, retry = false) {
   // Noticias (solo de tus temas: trap, rock, cine, videojuegos) y juegos gratis o precios («avísame cuando X baje
   // de precio»): antes que los recordatorios, que también usan «avísame»
   // Gmail y Drive (solo lectura): «¿tengo correos nuevos?», «busca el CV en mi Drive»
-  const enNube = GASTOS_RX.test(s) ? 'gastos' : NOTICIAS_RX.test(s) ? 'noticias' : JUEGOS_RX.test(s) ? 'juegos' : CORREO_RX.test(s) && !RECORDATORIO_RX.test(s) ? 'correo' : null;
+  const enNube = GASTOS_RX.test(s) ? 'gastos' : PROYECTOS_RX.test(s) ? 'proyectos' : NOTICIAS_RX.test(s) ? 'noticias' : JUEGOS_RX.test(s) ? 'juegos' : CORREO_RX.test(s) && !RECORDATORIO_RX.test(s) ? 'correo' : null;
   if (enNube) {
     const pedir = CLOUD
       ? fetch('/api/' + enNube, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: t }), signal: AbortSignal.timeout(70000) })
-          .then(r => r.json(), () => ({ dice: 'La nube tardó demasiado (estaba despertando). Vuelve a pedírmelo.' }))
+          .then(r => r.json(), () => ({ dice: enNube === 'gastos' && /^(gaste|pague|compre|me|anota|registra|recibi|cobre|gane)/.test(s)
+            // La nube pudo haberlo anotado aunque no alcanzara a responder: repetirlo lo duplicaría
+            ? 'La nube tardó en responder y no sé si alcancé a anotarlo. Di «mis gastos de hoy» antes de repetirlo.'
+            : 'La nube tardó demasiado (estaba despertando). Vuelve a pedírmelo.' }))
       : bridgeUp ? post('/' + enNube, { texto: t }) : null;
     if (!pedir) return needBridge;
-    return pedir.then(r => { if (r.url && /^https:\/\//.test(r.url)) openUrl(r.url, 'Drive'); return r.dice || r.error; });
+    return pedir.then(r => { if (r.url && /^https:\/\//.test(r.url)) openUrl(r.url, 'Drive'); return r.dice || r.error || 'La nube no confirmó nada; revisa antes de repetirlo.'; });
   }
   if (RECORDATORIO_RX.test(s) && !PREGUNTA_RX.test(s)) {
     // (Render gratis puede estar dormido: si tarda más de 70 s se avisa en vez de quedarse sin respuesta)
     const pedir = CLOUD
       ? fetch('/api/recordatorio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: t }), signal: AbortSignal.timeout(70000) }).then(r => r.json())
       : bridgeUp ? post('/recordatorio', { texto: t }) : Promise.resolve({ dice: needBridge });
-    return pedir.then(r => r.dice, () => 'La nube tardó demasiado en responder (estaba despertando). Vuelve a pedírmelo.');
+    return pedir.then(r => r.dice || r.error || 'La nube no confirmó el recordatorio.', () => 'La nube tardó en responder y no sé si quedó creado: pregúntame «¿qué recordatorios tengo?» antes de repetirlo.');
   }
 
   // «Pon música para jugar», «reproduce la playlist videojuegos»: tu playlist de juegos en Brave, en el PC
@@ -1555,17 +1568,22 @@ async function askBrainCopy(text) {
     return { text: `Anotado: «${nota}». Tu PC está apagado, así que quedará en tu cerebro (en Visión/Capturas) en cuanto lo enciendas.`, by: 'Cerebro · en espera' };
   }
   // Claude en la nube (modo conversación, con tu suscripción); si no está configurado o falla, Gemini
+  // (si Claude falla se dice por qué: un token vencido no debe pasar desapercibido como «responde Gemini»)
+  let fallaClaude = null;
   try {
     const c = await fetch('/api/claude', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: text }), signal: AbortSignal.timeout(170000) });
     const j = await c.json();
     if (c.ok && j.dice) return { text: j.dice, by: `Claude · nube${j.notas ? ` · ${j.notas} notas` : ''}` };
-  } catch {}
+    fallaClaude = j.error || `error ${c.status}`;
+  } catch (e) { fallaClaude = /timed? ?out|abort/i.test(e.message) ? 'tardó demasiado' : 'sin conexión'; }
+  if (fallaClaude) addMsg(`Claude en la nube no respondió (${String(fallaClaude).replace(/\.$/, '')}). Respondo con Gemini.`, 'sys');
   if (!geminiReady()) throw new Error(needBridge + ' Gemini tampoco está disponible ahora.');
   const r = await fetch('/api/cerebro/contexto?q=' + encodeURIComponent(text));
   const { notas = [] } = r.ok ? await r.json() : {};
   const system = `${SYSTEM} El PC de ${cfg.name || 'Daniel'} está apagado y respondes tú con una copia de su Segundo Cerebro (estas notas). ` +
     `Analiza, opina y aconseja con libertad a partir de ellas, como lo haría su asistente: di de qué nota sale cada dato y, si algo no está, dilo; ` +
-    `para lo demás puedes buscar en Google. Lo único que no puedes es editar las notas (si te pide anotar algo, que diga «anota que…»).\n\n` +
+    `para lo demás puedes buscar en Google. Lo único que no puedes es editar las notas (si te pide anotar algo, que diga «anota que…») ` +
+    `ni anotar gastos (si te cuenta que gastó algo, que lo diga así: «gasté 18 mil en almuerzo»).\n\n` +
     notas.map(n => `=== ${n.ruta} ===\n${n.contenido}`).join('\n\n');
   const g = await askGemini({ system, search: true });
   return { ...g, by: `Gemini · copia del cerebro (${notas.length} nota${notas.length === 1 ? '' : 's'})` };

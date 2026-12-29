@@ -25,7 +25,9 @@ function vaultNotes(vault) {
   const out = [];
   (function walk(dir) {
     let entries = [];
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    // Si no se puede leer la carpeta raíz (OneDrive aún sin montar), se lanza: una lista vacía haría que la nube
+    // borrara toda la copia del cerebro. Una subcarpeta ilegible solo se salta.
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { if (dir === vault) throw e; return; }
     for (const e of entries) {
       if (e.name.startsWith('.')) continue;
       const p = path.join(dir, e.name), ruta = path.relative(vault, p).replace(/\\/g, '/');
@@ -47,9 +49,19 @@ function writePending(vault, items) {
   fs.appendFileSync(file, items.map(p => `- ${stamp(p.creada)} — ${String(p.texto).replace(/\s+/g, ' ').trim()} _(desde la nube)_\n`).join(''));
 }
 
+// Notas enteras que manda la nube (la revisión semanal): solo dentro de Visión/Revisiones, sin «..» ni rutas raras
+const RUTA_NOTA = /^Visión\/Revisiones\/[\p{L}\p{N} _.-]{1,80}\.md$/u;
+function writeNote(vault, ruta, texto) {
+  if (!RUTA_NOTA.test(ruta) || ruta.includes('..')) throw new Error(`ruta no permitida: ${ruta}`);
+  const file = path.join(vault, ...ruta.split('/'));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, String(texto).endsWith('\n') ? String(texto) : String(texto) + '\n');
+}
+
 module.exports = function startCloudLink(localPort, log = console.log, vault = null) {
   let cfg;
-  try { cfg = JSON.parse(fs.readFileSync(CONFIG, 'utf8').replace(/^﻿/, '')); } catch { return; }
+  try { cfg = JSON.parse(fs.readFileSync(CONFIG, 'utf8').replace(/^﻿/, '')); }
+  catch (e) { if (e.code !== 'ENOENT') log('nube.json no es válido (' + e.message + '): Visión funciona solo en este PC.'); return; }
   // Siempre cifrado (wss://); ws:// solo se acepta hacia este mismo equipo, para pruebas
   if (!/^(wss:\/\/|ws:\/\/(localhost|127\.0\.0\.1)[:/])/.test(cfg.url || '') || !cfg.token) return log('nube.json incompleto: Visión funciona solo en este PC.');
 
@@ -77,13 +89,17 @@ module.exports = function startCloudLink(localPort, log = console.log, vault = n
   const sendRaw = o => { if (ws?.readyState === 1) ws.send(JSON.stringify(o)); };
   function sendManifest() {
     if (!vault) return;
-    sendRaw({ type: 'manifiesto', items: vaultNotes(vault).map(({ ruta, mtime }) => ({ ruta, mtime })) });
+    let notas;
+    try { notas = vaultNotes(vault); } catch (e) { return log('Cerebro: no pude leer el vault, no envío la lista: ' + e.message); }
+    sendRaw({ type: 'manifiesto', items: notas.map(({ ruta, mtime }) => ({ ruta, mtime })) });
   }
   function sendNotes(rutas) {
     const wanted = new Set(rutas || []);
     let batch = [], size = 0;
     const flush = () => { if (batch.length) sendRaw({ type: 'notas', items: batch }); batch = []; size = 0; };
-    for (const n of vaultNotes(vault).filter(n => wanted.has(n.ruta))) {
+    let notas;
+    try { notas = vaultNotes(vault); } catch (e) { return log('Cerebro: no pude leer el vault para enviar notas: ' + e.message); }
+    for (const n of notas.filter(n => wanted.has(n.ruta))) {
       let contenido;
       try { contenido = fs.readFileSync(n.file, 'utf8'); } catch { continue; }
       if (size + contenido.length > 600 * 1024) flush(); // el servidor acepta mensajes de hasta 1 MB
@@ -97,12 +113,23 @@ module.exports = function startCloudLink(localPort, log = console.log, vault = n
   function applyPending(items) {
     const nuevos = (items || []).filter(p => !applied.has(String(p.id)));
     if (!vault || !nuevos.length) return;
-    try {
-      writePending(vault, nuevos);
-      nuevos.forEach(p => applied.add(String(p.id)));
-      sendRaw({ type: 'aplicados', ids: nuevos.map(p => p.id) });
-      log(`Cerebro: ${nuevos.length} anotación(es) hecha(s) desde la nube guardada(s) en Visión/Capturas.md.`);
-    } catch (e) { log('No pude guardar las anotaciones de la nube: ' + e.message); }
+    const notas = nuevos.filter(p => p.ruta), capturas = nuevos.filter(p => !p.ruta), hechos = [];
+    for (const p of notas) {
+      try { writeNote(vault, String(p.ruta), p.texto); hechos.push(p); log(`Cerebro: guardé «${p.ruta}» (desde la nube).`); }
+      catch (e) { log(`No pude guardar la nota «${p.ruta}» de la nube: ${e.message}`); }
+    }
+    if (capturas.length) {
+      try {
+        writePending(vault, capturas);
+        hechos.push(...capturas);
+        log(`Cerebro: ${capturas.length} anotación(es) hecha(s) desde la nube guardada(s) en Visión/Capturas.md.`);
+      } catch (e) { log('No pude guardar las anotaciones de la nube: ' + e.message); }
+    }
+    // Solo se confirman las que quedaron escritas: las demás la nube las vuelve a mandar en la próxima conexión
+    if (hechos.length) {
+      hechos.forEach(p => applied.add(String(p.id)));
+      sendRaw({ type: 'aplicados', ids: hechos.map(p => p.id) });
+    }
   }
   // Cambios en el vault (tuyos en Obsidian o de Claude): se vuelven a comparar a los pocos segundos
   if (vault) {

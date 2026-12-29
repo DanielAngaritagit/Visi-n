@@ -1183,7 +1183,7 @@ http.createServer(async (req, res) => {
       return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente' + req.url, datos).catch(e => ({ dice: e.message }))));
     }
     // Juegos gratis y precios de juegos desde la Visión local: los vigila la nube (avisa al celular)
-    if (req.method === 'POST' && ['/juegos', '/noticias', '/correo', '/gastos'].includes(req.url)) { // noticias, Gmail, Drive y gastos
+    if (req.method === 'POST' && ['/juegos', '/noticias', '/correo', '/gastos', '/proyectos'].includes(req.url)) { // noticias, Gmail, Drive, gastos y proyectos
       const { texto } = await readBody(req);
       return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente' + req.url, { texto }).catch(e => ({ dice: e.message }))));
     }
@@ -1191,6 +1191,10 @@ http.createServer(async (req, res) => {
     if (req.method === 'POST' && req.url === '/resumen') {
       const { lat, lon } = await readBody(req); // dónde estás (para el clima), si el navegador lo dio
       return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente/resumen', { lat, lon }).catch(e => ({ dice: e.message }))));
+    }
+    // «Revisión semanal» desde la Visión local (la arma la nube)
+    if (req.method === 'POST' && req.url === '/semana') {
+      return res.writeHead(200).end(JSON.stringify(await alaNube('/api/agente/semana', {}).catch(e => ({ dice: e.message }))));
     }
     // «Prueba las notificaciones» desde la Visión local
     if (req.method === 'POST' && req.url === '/push-prueba') {

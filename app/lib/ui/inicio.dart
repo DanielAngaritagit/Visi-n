@@ -219,6 +219,11 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       alAbrir ? _enviar('buenos días') : _sistema('${d['titulo']} — ${d['texto_aviso']}'); // con la app abierta, en la conversación
       return;
     }
+    // La revisión semanal del domingo: al tocarla, Visión la lee completa
+    if (accion == 'semana') {
+      alAbrir ? _enviar('revisión semanal') : _sistema('${d['titulo']} — ${d['texto_aviso']}');
+      return;
+    }
     // Vigilancia: juegos gratis nuevos (al tocarla, Visión dice cuáles hay) y rebajas o fallos (abre el enlace)
     if (accion == 'gratis' && alAbrir) {
       _enviar('qué juegos gratis hay');

@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS movimientos (
   fecha       timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS movimientos_email_fecha ON movimientos (email, fecha);
+-- Pendientes que son una nota entera (la revisión semanal): el PC la escribe en esa ruta del vault
+ALTER TABLE pendientes ADD COLUMN IF NOT EXISTS ruta text;
 `;
 
 // Para diagnosticar una DATABASE_URL mal pegada sin mostrar la contraseña
@@ -141,6 +143,13 @@ async function saveSettings(email, datos) {
   if (!pool) return void mem.ajustes.set(email, datos);
   await q(`INSERT INTO ajustes (email, datos) VALUES ($1, $2)
            ON CONFLICT (email) DO UPDATE SET datos = EXCLUDED.datos, actualizado = now()`, [email, datos]);
+}
+
+// Cambia solo las claves dadas (la fusión la hace Postgres): aunque falle una lectura previa, no se borra el resto
+async function mergeSettings(email, cambios) {
+  if (!pool) return void mem.ajustes.set(email, { ...(mem.ajustes.get(email) || {}), ...cambios });
+  await q(`INSERT INTO ajustes (email, datos) VALUES ($1, $2)
+           ON CONFLICT (email) DO UPDATE SET datos = ajustes.datos || EXCLUDED.datos, actualizado = now()`, [email, cambios]);
 }
 
 async function addHistory(email, items) {
@@ -227,14 +236,15 @@ async function brainStats() {
   return r.rows[0];
 }
 
-async function addPending(email, texto) {
-  if (!pool) { mem.pendientes.push({ id: mem.pendientes.length + 1, email, texto, creada: new Date(), aplicada: null }); return; }
-  await q('INSERT INTO pendientes (email, texto) VALUES ($1, $2)', [email, texto]);
+// ruta: si es una nota entera (p. ej. la revisión semanal), dónde la escribe el PC; sin ruta va a Capturas.md
+async function addPending(email, texto, ruta = null) {
+  if (!pool) { mem.pendientes.push({ id: mem.pendientes.length + 1, email, texto, ruta, creada: new Date(), aplicada: null }); return; }
+  await q('INSERT INTO pendientes (email, texto, ruta) VALUES ($1, $2, $3)', [email, texto, ruta]);
 }
 
 async function pendingList() {
-  if (!pool) return mem.pendientes.filter(p => !p.aplicada).map(({ id, texto, creada }) => ({ id, texto, creada }));
-  return (await q('SELECT id, texto, creada FROM pendientes WHERE aplicada IS NULL ORDER BY id')).rows;
+  if (!pool) return mem.pendientes.filter(p => !p.aplicada).map(({ id, texto, ruta, creada }) => ({ id, texto, ruta, creada }));
+  return (await q('SELECT id, texto, ruta, creada FROM pendientes WHERE aplicada IS NULL ORDER BY id')).rows;
 }
 
 async function markApplied(ids) {
@@ -279,10 +289,11 @@ async function deletePushToken(token) {
 }
 
 /* ---------- Gastos e ingresos ---------- */
-async function addMovimiento(email, { tipo, monto, categoria, descripcion }) {
-  if (!pool) { const m = { id: mem.movimientos.length + 1, email, tipo, monto, categoria, descripcion, fecha: new Date() }; mem.movimientos.push(m); return m; }
-  return (await q('INSERT INTO movimientos (email, tipo, monto, categoria, descripcion) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-    [email, tipo, monto, categoria, descripcion])).rows[0];
+// fecha: opcional (p. ej. «ayer»); sin ella, ahora
+async function addMovimiento(email, { tipo, monto, categoria, descripcion, fecha = new Date() }) {
+  if (!pool) { const m = { id: mem.movimientos.length + 1, email, tipo, monto, categoria, descripcion, fecha }; mem.movimientos.push(m); return m; }
+  return (await q('INSERT INTO movimientos (email, tipo, monto, categoria, descripcion, fecha) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
+    [email, tipo, monto, categoria, descripcion, fecha])).rows[0];
 }
 // Entre dos fechas (Date), del más viejo al más nuevo
 async function movimientos(email, desde, hasta = new Date(Date.now() + 864e5)) {
@@ -290,15 +301,15 @@ async function movimientos(email, desde, hasta = new Date(Date.now() + 864e5)) {
   return (await q('SELECT id, tipo, monto::float AS monto, categoria, descripcion, fecha FROM movimientos WHERE email = $1 AND fecha >= $2 AND fecha < $3 ORDER BY fecha',
     [email, desde, hasta])).rows;
 }
-// Borra solo el último que anotaste, del tipo que digas (cuando lo pides: «borra el último gasto»)
+// Borra solo el último que anotaste (por orden de anotación, no por fecha: «la cena de ayer» se anota hoy)
 async function borrarUltimoMovimiento(email, tipo = null) {
   if (!pool) { const i = mem.movimientos.findLastIndex(m => m.email === email && (!tipo || m.tipo === tipo)); return i < 0 ? null : mem.movimientos.splice(i, 1)[0]; }
   return (await q(`DELETE FROM movimientos WHERE id = (SELECT id FROM movimientos WHERE email = $1 AND ($2::text IS NULL OR tipo = $2)
-                   ORDER BY fecha DESC, id DESC LIMIT 1) RETURNING *`, [email, tipo])).rows[0] || null;
+                   ORDER BY id DESC LIMIT 1) RETURNING *`, [email, tipo])).rows[0] || null;
 }
 
 module.exports = {
-  addMovimiento, movimientos, borrarUltimoMovimiento,
+  addMovimiento, movimientos, borrarUltimoMovimiento, mergeSettings,
   savePushToken, pushTokens, deletePushToken, getNote,
   init, createSession, sessionEmail, deleteSession, purgeSessions, getSettings, saveSettings, addHistory, getHistory,
   notesManifest, upsertNotes, deleteNotes, brainContext, brainStats, addPending, pendingList, markApplied,

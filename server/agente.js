@@ -71,7 +71,10 @@ async function syncMessage(ws, m) {
     const local = new Map((Array.isArray(m.items) ? m.items : []).map(n => [String(n.ruta), Number(n.mtime)]));
     const copia = await db.notesManifest();
     const enviar = [...local].filter(([ruta, mtime]) => copia.get(ruta) !== mtime).map(([ruta]) => ruta);
-    await db.deleteNotes([...copia.keys()].filter(ruta => !local.has(ruta)));
+    // Si de pronto «faltan» más de la mitad de las notas, es más probable un vault mal leído que un borrado real
+    const borrar = [...copia.keys()].filter(ruta => !local.has(ruta));
+    if (copia.size > 10 && borrar.length > copia.size / 2) console.error(`Cerebro: el PC dice que faltan ${borrar.length} de ${copia.size} notas; no borro nada de la copia.`);
+    else await db.deleteNotes(borrar);
     if (enviar.length) ws.send(JSON.stringify({ type: 'enviar', rutas: enviar }));
   } else if (m.type === 'notas') {
     const items = (Array.isArray(m.items) ? m.items : [])
@@ -88,7 +91,7 @@ async function syncMessage(ws, m) {
 // Pendientes anotados con el PC apagado: se mandan al agente en cuanto se conecta (o si ya lo está)
 async function sendPending() {
   if (!agent || agent.readyState !== 1) return;
-  const items = await db.pendingList().catch(() => []);
+  const items = await db.pendingList().catch(e => { console.error('Pendientes del cerebro: no pude leerlos:', e.message); return []; });
   if (items.length) agent.send(JSON.stringify({ type: 'pendientes', items }));
 }
 

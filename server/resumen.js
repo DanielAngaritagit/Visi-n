@@ -48,8 +48,7 @@ async function ubicacion(email, lat, lon) {
   if (valida(lat, lon)) {
     const nombre = await nombreDelLugar(lat, lon).catch(() => null) || 'donde estás';
     const u = { lat: Math.round(lat * 1000) / 1000, lon: Math.round(lon * 1000) / 1000, nombre }; // ~100 m: suficiente para el clima
-    const ajustes = await db.getSettings(email).catch(() => ({}));
-    await db.saveSettings(email, { ...ajustes, ubicacion: u }).catch(() => {});
+    await db.mergeSettings(email, { ubicacion: u }).catch(e => console.error('Resumen: no guardé la ubicación:', e.message));
     return u;
   }
   const guardada = (await db.getSettings(email).catch(() => ({}))).ubicacion;
@@ -96,7 +95,7 @@ async function dolar() {
   if (!trm || Date.now() - trm.at > 6 * 3600000) {
     const j = await (await fetch('https://www.datos.gov.co/resource/32sa-8pi3.json?$limit=1&$order=vigenciadesde%20DESC', { signal: AbortSignal.timeout(25000) })).json();
     const valor = Math.round(Number(j[0]?.valor));
-    if (!valor) throw new Error('sin dato');
+    if (!valor) throw new Error('la TRM llegó vacía');
     trm = { valor, at: Date.now() };
   }
   return `El dólar está a ${trm.valor.toLocaleString('es-CO')} pesos.`;
@@ -122,7 +121,7 @@ async function armar(email, { lat, lon } = {}) {
   const ahora = colombia();
   const saludo = ahora.getUTCHours() < 12 ? 'Buenos días' : ahora.getUTCHours() < 19 ? 'Buenas tardes' : 'Buenas noches';
   const fecha = new Date().toLocaleDateString('es-CO', { timeZone: ZONA, weekday: 'long', day: 'numeric', month: 'long' });
-  const conectado = await google.conectado(email).catch(() => false);
+  const conectado = await google.conectado(email).catch(e => { console.error('Resumen: no pude saber si Google está conectado:', e.message); return false; });
   const partes = await Promise.allSettled([
     conTope(clima(lugar)),
     conectado ? conTope(eventos(email)) : Promise.reject(new Error('sin Google')),
@@ -138,7 +137,9 @@ async function armar(email, { lat, lon } = {}) {
   const cuerpo = [cl, ev, ta, co, ga, do_, pe, no].filter(Boolean);
   const dice = `${saludo}, ${nombre}. Hoy es ${fecha}. ${cuerpo.join(' ')}` + (conectado ? '' : ' (Para ver tu agenda y tus tareas, di «conecta Google».)');
   // Notificación: lo esencial (clima, cuántos eventos y tareas)
-  const corto = [cl?.replace(/; hoy.*$/, '.'), ev?.split(':')[0] + (ev?.includes(':') ? '.' : ''), ta?.split(';')[0] + (ta ? '.' : '')].filter(x => x && !x.startsWith('undefined')).join(' ');
+  const corto = [cl?.replace(/; hoy.*$/, '.'), ev?.split(':')[0] + (ev?.includes(':') ? '.' : ''), ta?.split(';')[0] + (ta ? '.' : '')].filter(x => x && !x.startsWith('undefined')).join(' ') +
+    // En la notificación también: si Google se desconectó, el resumen pierde la agenda y nadie lo notaría
+    (conectado ? '' : ' ⚠️ Google desconectado: di «conecta Google».');
   return { dice, corto, titulo: `☀️ ${saludo}, ${nombre}` };
 }
 
