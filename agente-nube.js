@@ -109,8 +109,18 @@ module.exports = function startCloudLink(localPort, log = console.log, vault = n
     flush();
     if (wanted.size) log(`Cerebro: ${wanted.size} nota(s) copiadas a la nube.`);
   }
-  const applied = new Set(); // evita escribir dos veces el mismo pendiente si llega repetido
+  // Evita escribir dos veces el mismo pendiente si llega repetido. Se guarda en disco: si el PC se apaga justo
+  // después de escribirlo y antes de que la nube reciba «aplicados», al reiniciar no se duplica en Capturas.md
+  const APLICADOS = path.join(path.dirname(CONFIG), 'pendientes-aplicados.json');
+  const applied = new Set((() => { try { return JSON.parse(fs.readFileSync(APLICADOS, 'utf8')).map(String); } catch (e) { if (e.code !== 'ENOENT') log('No pude leer pendientes-aplicados.json: ' + e.message); return []; } })());
+  const guardarAplicados = () => {
+    try { fs.writeFileSync(APLICADOS, JSON.stringify([...applied].slice(-500))); }
+    catch (e) { log('No pude guardar pendientes-aplicados.json (podría repetirse una anotación): ' + e.message); }
+  };
   function applyPending(items) {
+    // Los ya escritos que la nube vuelve a mandar: se le confirman otra vez (se perdió el «aplicados»)
+    const repetidos = (items || []).filter(p => applied.has(String(p.id)));
+    if (repetidos.length) sendRaw({ type: 'aplicados', ids: repetidos.map(p => p.id) });
     const nuevos = (items || []).filter(p => !applied.has(String(p.id)));
     if (!vault || !nuevos.length) return;
     const notas = nuevos.filter(p => p.ruta), capturas = nuevos.filter(p => !p.ruta), hechos = [];
@@ -128,6 +138,7 @@ module.exports = function startCloudLink(localPort, log = console.log, vault = n
     // Solo se confirman las que quedaron escritas: las demás la nube las vuelve a mandar en la próxima conexión
     if (hechos.length) {
       hechos.forEach(p => applied.add(String(p.id)));
+      guardarAplicados();
       sendRaw({ type: 'aplicados', ids: hechos.map(p => p.id) });
     }
   }

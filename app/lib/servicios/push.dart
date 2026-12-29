@@ -14,7 +14,8 @@ class Push {
 
   /// alRecibir(datos, alAbrir): alAbrir = true si la abriste tocando la notificación; false si llegó con la app abierta.
   /// Devuelve null si quedó todo listo, o qué impide recibir notificaciones (para decírtelo).
-  static Future<String?> iniciar(void Function(Map<String, dynamic> datos, bool alAbrir) alRecibir) async {
+  /// avisar: se llama si más adelante falla el registro (p. ej. Firebase renovó el token y la nube no lo aceptó)
+  static Future<String?> iniciar(void Function(Map<String, dynamic> datos, bool alAbrir) alRecibir, {void Function(String problema)? avisar}) async {
     if (!Platform.isAndroid || _listo) return null;
     try {
       await Firebase.initializeApp();
@@ -32,7 +33,11 @@ class Push {
     if (inicial != null) alRecibir(_datos(inicial), true);
     FirebaseMessaging.onMessageOpenedApp.listen((m) => alRecibir(_datos(m), true));
     FirebaseMessaging.onMessage.listen((m) => alRecibir(_datos(m), false));
-    fm.onTokenRefresh.listen(Nube.registrarPush);
+    // Si Firebase cambia el token y la nube no se entera, las notificaciones dejan de llegar sin ningún error
+    fm.onTokenRefresh.listen((t) async {
+      final problema = await Nube.registrarPush(t);
+      if (problema != null) avisar?.call(problema);
+    });
     return registrar();
   }
 

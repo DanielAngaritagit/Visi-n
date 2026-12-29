@@ -256,7 +256,7 @@ function status() {
     host: os.hostname(),
     model: MODEL,
     vault: { path: VAULT, count: notes.count, recent: notes.recent },
-    memoria: ultimaMemoria, // lo último que la memoria automática guardó (Visión lo avisa)
+    memoria: ultimaMemoria || memoriaError ? { ...ultimaMemoria, error: memoriaError } : null, // lo último que guardó la memoria automática (Visión lo avisa) y si está fallando
     temps, fans: fanState ? { on: !!fanState.on, auto: autoEncendidos } : null, // temperaturas y Cooler Boost
     today: fs.existsSync(dayFile) ? fs.readFileSync(dayFile, 'utf8') : ''
   };
@@ -320,6 +320,8 @@ const MEMORIA_SYSTEM = `Eres la memoria de VISIÓN. Recibes conversaciones recie
   `o {"guardado":[]} si no había nada que valiera la pena.`;
 let memoriaPendiente = (() => { try { return JSON.parse(fs.readFileSync(MEMORIA_PENDIENTE, 'utf8')); } catch { return []; } })();
 let memoriaTimer = null, memoriaCorriendo = false, ultimaMemoria = null;
+// Intentos fallidos seguidos: a la 3.ª se avisa (Visión y el celular) en vez de reintentar en silencio para siempre
+let memoriaFallas = 0, memoriaError = null;
 const guardarPendiente = () => fs.writeFileSync(MEMORIA_PENDIENTE, JSON.stringify(memoriaPendiente));
 function recordarLuego({ user, assistant }) {
   if (!user || !assistant) return;
@@ -371,9 +373,25 @@ async function consolidarMemoria() {
     }
     memoriaPendiente = memoriaPendiente.slice(lote.length);
     guardarPendiente();
+    memoriaFallas = 0; memoriaError = null;
   } catch (e) {
-    console.error('Memoria automática:', e.message);
-    memoriaTimer = setTimeout(consolidarMemoria, 10 * 60000); // se reintenta más tarde
+    memoriaFallas++;
+    console.error(`Memoria automática (intento ${memoriaFallas}):`, e.message);
+    if (memoriaFallas === 3) {
+      memoriaError = `${e.message.slice(0, 160)} (${memoriaPendiente.length} conversación(es) esperando)`;
+      avisoAlCelular('🧠 La memoria automática no está guardando', memoriaError);
+    }
+    // Una respuesta que no se entiende 5 veces seguidas no se arregla sola: ese lote se aparta (queda en el
+    // archivo memoria-descartada.json para revisarlo) y se sigue con lo demás
+    if (memoriaFallas >= 5 && /inválida|JSON|Unexpected/i.test(e.message)) {
+      try { fs.appendFileSync(path.join(__dirname, 'memoria-descartada.json'), JSON.stringify({ at: new Date().toISOString(), error: e.message, lote }) + '\n'); } catch (x) { console.error('No pude apartar el lote de memoria:', x.message); }
+      memoriaPendiente = memoriaPendiente.slice(lote.length);
+      guardarPendiente();
+      memoriaFallas = 0;
+      console.error(`Memoria automática: aparté ${lote.length} conversación(es) en memoria-descartada.json.`);
+    }
+    // Se reintenta cada vez más espaciado (10, 20, 40… hasta 2 horas)
+    memoriaTimer = setTimeout(consolidarMemoria, Math.min(10 * 2 ** Math.max(0, memoriaFallas - 1), 120) * 60000);
     return;
   } finally {
     memoriaCorriendo = false;
@@ -975,7 +993,7 @@ async function alaNube(ruta, datos) {
 }
 const recordatorioEnLaNube = texto => alaNube('/api/agente/recordatorio', { texto });
 // Notificación push al celular (aunque la app esté cerrada); si falla no pasa nada: el aviso ya está en el PC
-const avisoAlCelular = (titulo, texto) => alaNube('/api/agente/aviso', { titulo, texto }).catch(() => {});
+const avisoAlCelular = (titulo, texto) => alaNube('/api/agente/aviso', { titulo, texto }).catch(e => console.error(`No pude avisar al celular («${titulo}»): ${e.message}`));
 
 // Lo que suena ahora en el PC (título y artista), desde los controles multimedia de Windows: los mismos que
 // salen al subir el volumen. Sirve aunque la pestaña de YouTube Music no esté al frente. Prefiere el navegador.

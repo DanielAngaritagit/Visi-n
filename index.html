@@ -1664,10 +1664,14 @@ async function handle(text) {
     bubble.innerHTML = html;
     logEl.scrollTop = logEl.scrollHeight;
     // "Si no está en el vault, no pasó"
-    if (bridgeUp) fetch(BRIDGE + '/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: text, assistant: r.text, by: r.by }) }).then(refreshStatus).catch(() => {});
+    if (bridgeUp) fetch(BRIDGE + '/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: text, assistant: r.text, by: r.by }) })
+      .then(r => { if (!r.ok) throw new Error(`el motor respondió ${r.status}`); falloGuardado('vault', null); refreshStatus(); })
+      .catch(e => falloGuardado('vault', `No pude guardar esta conversación en tu cerebro (${e.message}). Visión no la recordará.`));
     // En la nube también queda en Neon, aunque el PC esté apagado
     if (CLOUD) fetch('/api/historial', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items: [{ rol: 'user', texto: text }, { rol: 'assistant', texto: r.text, origen: r.by }] }) }).catch(() => {});
+      body: JSON.stringify({ items: [{ rol: 'user', texto: text }, { rol: 'assistant', texto: r.text, origen: r.by }] }) })
+      .then(r => { if (!r.ok) throw new Error(r.status === 401 ? 'tu sesión venció' : `error ${r.status}`); falloGuardado('nube', null); })
+      .catch(e => falloGuardado('nube', `No pude guardar esta conversación en la nube (${e.message}). Tus otros dispositivos no la verán.`));
     if (streamed && r.live) voice.finish(r.text); else speak(spokenPart(r.text));
     if (!speaking) setState('idle');
   } catch (err) {
@@ -1714,13 +1718,25 @@ function renderToday(note) {
 }
 // En la nube se avisa cuando el PC se conecta o se desconecta (null = todavía no se sabe)
 let pcSeen = null;
+// Si el historial deja de guardarse se avisa una vez (no en cada mensaje); al volver a funcionar se puede avisar otra vez
+const fallosGuardado = {};
+function falloGuardado(donde, texto) {
+  if (!texto) { fallosGuardado[donde] = false; return; }
+  console.warn(texto);
+  if (fallosGuardado[donde]) return;
+  fallosGuardado[donde] = true;
+  addMsg('⚠️ ' + texto, 'sys');
+}
 function light(id, cls, val) { $('#' + id).className = 'light ' + cls; $('#' + id.replace('Light', 'Val')).textContent = val; }
 // Memoria automática: cuando el motor guarda algo nuevo en el cerebro, se avisa en la conversación
 // (la primera lectura solo marca lo ya visto, para no repetir avisos al recargar la página)
-let memoriaVista = null;
+let memoriaVista = null, memoriaErrorVisto = null;
 function avisarMemoria(m) {
+  // La memoria automática lleva varios intentos fallidos: se avisa una vez por problema
+  if (m?.error && m.error !== memoriaErrorVisto) { memoriaErrorVisto = m.error; addMsg(`⚠️ La memoria automática no está guardando: ${esc(m.error)}`, 'sys', true); }
+  if (!m?.error) memoriaErrorVisto = null;
   if (memoriaVista === null) { memoriaVista = m?.at ?? 0; return; }
-  if (!m || m.at <= memoriaVista) return;
+  if (!m?.at || !m.items || m.at <= memoriaVista) return;
   memoriaVista = m.at;
   const lista = m.items.map(i => {
     const nota = i.nota.replace(/\.md$/, '');
@@ -2000,7 +2016,9 @@ dlg.onclose = () => {
   saveCfg(); setDeep(deepMode); refreshStatus(); tick();
   // En la nube los ajustes se sincronizan entre tus dispositivos (la clave de Gemini nunca sale de este navegador)
   if (CLOUD) fetch('/api/ajustes', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: cfg.name, provider: cfg.provider, voice: cfg.voice, handsfree: cfg.handsfree, geminiModel: cfg.geminiModel }) }).catch(() => {});
+    body: JSON.stringify({ name: cfg.name, provider: cfg.provider, voice: cfg.voice, handsfree: cfg.handsfree, geminiModel: cfg.geminiModel }) })
+    .then(r => { if (!r.ok) throw new Error(r.status === 401 ? 'tu sesión venció' : `error ${r.status}`); })
+    .catch(e => addMsg(`⚠️ Quedaron en este navegador, pero no se sincronizaron con tus otros dispositivos (${e.message}).`, 'sys'));
   addMsg('Ajustes guardados.', 'sys');
   if (cfg.handsfree) startListening(false); else if (listening && !pttMode) rec.abort();
 };

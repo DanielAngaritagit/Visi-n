@@ -75,7 +75,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     Nube.nombrePreferido().then((n) { if (n != null && n != Sesion.nombre) Sesion.usarNombre(n); });
     if (_celular) {
       Celular.cargarApps();
-      Push.iniciar(_notificacion).then((problema) { if (problema != null && mounted) _sistema('🔔 $problema'); });
+      Push.iniciar(_notificacion, avisar: (p) { if (mounted) _sistema('🔔 $p'); }).then((problema) { if (problema != null && mounted) _sistema('🔔 $problema'); });
     } else {
       launchAtStartup.isEnabled().then((v) => setState(() => _alArrancar = v));
       try {
@@ -203,6 +203,16 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
   }
 
   void _sistema(String t) => _agregar(Mensaje(t, sistema: true));
+  // Si el historial deja de guardarse en la nube se avisa una vez (no en cada mensaje), y otra vez si vuelve a fallar
+  bool _historialAvisado = false;
+  void _falloHistorial(String? problema) {
+    if (problema == null) {
+      _historialAvisado = false;
+    } else if (!_historialAvisado && mounted) {
+      _historialAvisado = true;
+      _sistema('⚠️ No pude guardar la conversación en la nube ($problema). Tus otros dispositivos no la verán.');
+    }
+  }
   void _agregar(Mensaje m) {
     setState(() => _mensajes.add(m));
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -330,7 +340,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
         burbuja.etiqueta = '$quien · foto · ${segundos.toStringAsFixed(1)} s';
       });
       Voz.decir(respuesta);
-      Nube.guardarHistorial('📷 ${texto.isEmpty ? '(foto)' : texto}', respuesta, '$quien · foto');
+      Nube.guardarHistorial('📷 ${texto.isEmpty ? '(foto)' : texto}', respuesta, '$quien · foto').then(_falloHistorial);
     } catch (e) {
       setState(() => _mensajes.remove(burbuja));
       _sistema('$e'.replaceFirst('Exception: ', ''));
@@ -366,7 +376,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
         final segundos = DateTime.now().difference(inicio).inMilliseconds / 1000;
         _agregar(Mensaje(respuesta, etiqueta: '$origen · ${segundos.toStringAsFixed(1)} s'));
         Voz.decir(respuesta);
-        Nube.guardarHistorial(texto, respuesta, origen);
+        Nube.guardarHistorial(texto, respuesta, origen).then(_falloHistorial);
         return;
       }
       // 3. Claude en vivo por el motor de tu PC
@@ -393,7 +403,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       });
       locutor.terminar(final_);
       Motor.registrar(texto, final_, origen);
-      Nube.guardarHistorial(texto, final_, origen);
+      Nube.guardarHistorial(texto, final_, origen).then(_falloHistorial);
     } catch (e) {
       _sistema('$e'.replaceFirst('Exception: ', ''));
     } finally {

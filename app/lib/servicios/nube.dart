@@ -25,18 +25,27 @@ class Nube {
   static final ordenes = StreamController<(Map<String, dynamic> orden, String de)>.broadcast();
   static bool _activo = false;
 
-  static Future<void> guardarHistorial(String usuario, String asistente, String origen) async {
-    if (!Sesion.activa) return;
-    await http
-        .post(Uri.parse('$nubeUrl/api/historial'),
-            headers: Sesion.cabeceras,
-            body: jsonEncode({
-              'items': [
-                {'rol': 'user', 'texto': usuario},
-                {'rol': 'assistant', 'texto': asistente, 'origen': origen}
-              ]
-            }))
-        .catchError((_) => http.Response('', 500));
+  /// Guarda el intercambio en Neon (lo usan tus otros dispositivos y Claude en la nube). null si quedó guardado.
+  static Future<String?> guardarHistorial(String usuario, String asistente, String origen) async {
+    if (!Sesion.activa) return null;
+    try {
+      final r = await http
+          .post(Uri.parse('$nubeUrl/api/historial'),
+              headers: Sesion.cabeceras,
+              body: jsonEncode({
+                'items': [
+                  {'rol': 'user', 'texto': usuario},
+                  {'rol': 'assistant', 'texto': asistente, 'origen': origen}
+                ]
+              }))
+          .timeout(const Duration(seconds: 60));
+      if (r.statusCode == 200) return null;
+      return r.statusCode == 401 ? 'tu sesión venció: vuelve a iniciar sesión (menú ⋮)' : 'la nube respondió ${r.statusCode}';
+    } on TimeoutException {
+      return 'la nube tardó demasiado';
+    } catch (_) {
+      return 'sin conexión';
+    }
   }
 
   /// Primer video de YouTube para una búsqueda: {id, title} (para ponerlo en el celular)
