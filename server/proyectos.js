@@ -42,23 +42,45 @@ function elegir(notas, dicho) {
 
 const repoDe = url => /github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(String(url || ''))?.slice(1, 3).join('/') || null;
 
+// Sin token GitHub da 60 consultas por hora por IP, y la IP de Render la comparten muchos servicios: se usa
+// GITHUB_TOKEN si existe (5000 por hora) y cada repositorio se guarda 15 minutos
+const cacheGithub = new Map(); // repo → {at, datos}
+async function leerGithub(repo, url) {
+  const pedir = conToken => fetch(`https://api.github.com/repos/${repo}${url}`, {
+    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'vision', ...(conToken ? { Authorization: `Bearer ${env.GITHUB_TOKEN}` } : {}) },
+    signal: AbortSignal.timeout(10000)
+  });
+  let r = await pedir(!!env.GITHUB_TOKEN);
+  // Un token vencido o sin permiso para ese repositorio: los públicos se leen sin token
+  if (env.GITHUB_TOKEN && (r.status === 401 || r.status === 403) && r.headers.get('x-ratelimit-remaining') !== '0') {
+    console.error(`GitHub rechazó GITHUB_TOKEN para ${repo} (${r.status}); pruebo sin token.`);
+    r = await pedir(false);
+  }
+  if (r.ok) return r.json();
+  if (r.status === 404) throw new Error('GitHub no encuentra el repositorio (¿es privado o cambió de nombre?)');
+  if ((r.status === 403 || r.status === 429) && r.headers.get('x-ratelimit-remaining') === '0') {
+    const min = Math.max(1, Math.ceil((Number(r.headers.get('x-ratelimit-reset')) * 1000 - Date.now()) / 60000));
+    throw new Error(`GitHub llegó a su límite de consultas${env.GITHUB_TOKEN ? '' : ' sin token'}; vuelve a preguntar en ${min} minuto${min === 1 ? '' : 's'}`);
+  }
+  const detalle = await r.json().then(j => j.message, () => '');
+  console.error(`GitHub ${r.status} en ${repo}${url}: ${detalle}`);
+  throw new Error(`GitHub respondió ${r.status}${detalle ? ` (${detalle.slice(0, 80)})` : ''}`);
+}
+
 async function github(repo) {
-  const h = { Accept: 'application/vnd.github+json', 'User-Agent': 'vision', ...(env.GITHUB_TOKEN ? { Authorization: `Bearer ${env.GITHUB_TOKEN}` } : {}) };
-  const leer = async url => {
-    const r = await fetch(`https://api.github.com/repos/${repo}${url}`, { headers: h, signal: AbortSignal.timeout(10000) });
-    if (r.status === 404) throw new Error('GitHub no encuentra el repositorio (¿es privado o cambió de nombre?)');
-    if (!r.ok) throw new Error(`GitHub respondió ${r.status}`);
-    return r.json();
-  };
-  const [info, commits, runs] = await Promise.all([leer(''), leer('/commits?per_page=1'), leer('/actions/runs?per_page=1').catch(() => ({}))]);
+  const guardado = cacheGithub.get(repo);
+  if (guardado && Date.now() - guardado.at < 15 * 60000) return guardado.datos;
+  const [info, commits, runs] = await Promise.all([leerGithub(repo, ''), leerGithub(repo, '/commits?per_page=1'), leerGithub(repo, '/actions/runs?per_page=1').catch(() => ({}))]);
   const c = commits[0], run = runs.workflow_runs?.[0];
-  return {
+  const datos = {
     cuando: c?.commit?.committer?.date || info.pushed_at,
     mensaje: c?.commit?.message?.split('\n')[0].slice(0, 100) || null,
     // open_issues_count incluye pull requests abiertos
     issues: info.open_issues_count || 0,
     ci: run ? { ok: run.conclusion === 'success', estado: run.status === 'completed' ? run.conclusion : 'en curso', nombre: run.name } : null
   };
+  cacheGithub.set(repo, { at: Date.now(), datos });
+  return datos;
 }
 
 // Render gratis se duerme: la primera visita puede tardar casi un minuto en despertar
@@ -98,7 +120,7 @@ async function estado(dicho) {
     frases.push(`El último cambio fue ${hace(g.cuando)}${g.mensaje ? `: «${g.mensaje}»` : ''}.`);
     if (g.ci) frases.push(g.ci.ok ? 'La última revisión automática pasó.' : `La última revisión automática ${g.ci.estado === 'en curso' ? 'sigue en curso' : `falló (${g.ci.nombre})`}.`);
     if (g.issues) frases.push(`Tiene ${plural(g.issues, 'issue o pull request abierto', 'issues o pull requests abiertos')}.`);
-  } else if (repo) frases.push(`No pude revisar GitHub: ${gh.reason.message}.`);
+  } else if (repo) frases.push(`No pude revisar GitHub: ${gh.reason.message.replace(/^GitHub /, '')}.`);
   if (de.status === 'fulfilled') {
     const d = de.value;
     frases.push(d.ok ? `La demo responde${d.segundos > 15 ? ` (tardó ${d.segundos} s en despertar)` : ''}.` : `⚠️ La demo no responde: ${typeof d.codigo === 'number' ? `error ${d.codigo}` : d.codigo}.`);
