@@ -683,11 +683,17 @@ function esDeHistoria(g) {
   return lista.some(n => plano(n) && plano(g.name).includes(plano(n)));
 }
 
-// Tu playlist «Videojuegos» de YouTube Music: se busca por nombre en tu cuenta (a través de la nube, donde está tu
-// permiso de YouTube) y se recuerda en playlist-juegos.json. Si no aparece, se abre YouTube Music sin playlist.
+// La playlist para jugar está en playlist-juegos.json ({url}): una de Spotify (open.spotify.com/playlist/…) o de
+// YouTube Music. Si no hay ninguna, se busca «Videojuegos» en tu YouTube Music (a través de la nube) y se recuerda.
 const PLAYLIST_JUEGOS = path.join(__dirname, 'playlist-juegos.json');
+const SPOTIFY_RX = /^https:\/\/open\.spotify\.com\/playlist\/([A-Za-z0-9]{22})/;
 async function urlPlaylistJuegos() {
-  try { const c = JSON.parse(fs.readFileSync(PLAYLIST_JUEGOS, 'utf8')); if (/^https:\/\/music\.youtube\.com\/playlist\?list=[\w-]{10,}$/.test(c.url)) return c.url; } catch {}
+  try {
+    const c = JSON.parse(fs.readFileSync(PLAYLIST_JUEGOS, 'utf8'));
+    const spotify = SPOTIFY_RX.exec(c.url || '');
+    if (spotify) return `https://open.spotify.com/playlist/${spotify[1]}`; // sin ?si=… (es solo de seguimiento)
+    if (/^https:\/\/music\.youtube\.com\/playlist\?list=[\w-]{10,}$/.test(c.url)) return c.url;
+  } catch (e) { if (e.code !== 'ENOENT') console.error('playlist-juegos.json no se pudo leer:', e.message); }
   for (const nombre of ['Videojuegos', 'Videojugos', 'Juegos', 'Gaming']) {
     const r = await alaNube('/api/agente/musica', { accion: 'abrir', playlist: nombre }).catch(() => ({}));
     if (r.url && /list=[\w-]{10,}/.test(r.url)) {
@@ -701,13 +707,30 @@ async function urlPlaylistJuegos() {
 
 // Al abrir un juego (sin forzar): nada si es de historia o si ya hay YouTube Music abierto. Pedida («pon música para
 // jugar»): siempre abre la playlist. Devuelve lo que pasó, para decírtelo.
+// La app de Spotify, si está instalada (la normal o la de la Microsoft Store)
+const SPOTIFY_APP = [path.join(process.env.APPDATA || '', 'Spotify', 'Spotify.exe'), path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'Spotify.exe')]
+  .find(f => fs.existsSync(f));
 async function musicaParaJugar(g, { forzar = false } = {}) {
   if (!forzar && g && esDeHistoria(g)) return 'historia';
   if (!forzar) {
-    const abierta = await powershell("(Get-Process brave -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*YouTube Music*' }).Count");
+    // Ya suena algo: YouTube Music o Spotify web en Brave, o la app de Spotify reproduciendo (su ventana
+    // muestra «artista - canción»; parada dice «Spotify Free/Premium»)
+    const abierta = await powershell("@(Get-Process brave -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'YouTube Music|Spotify' }).Count + " +
+      "@(Get-Process Spotify -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -and $_.MainWindowTitle -notmatch '^Spotify' }).Count");
     if (Number(abierta.trim()) > 0) return 'ya sonaba';
   }
   const url = await urlPlaylistJuegos();
+  const spotify = url && SPOTIFY_RX.exec(url);
+  if (spotify) {
+    if (SPOTIFY_APP) {
+      // La app abre la playlist pero no la reproduce sola: unos segundos después se manda «play»
+      spawn(SPOTIFY_APP, [`--uri=spotify:playlist:${spotify[1]}`], { detached: true, stdio: 'ignore' }).unref();
+      setTimeout(() => mediaKey('playpause').catch(e => console.error('Spotify: no pude darle play:', e.message)), 6000);
+      return 'spotify app';
+    }
+    BRAVE ? spawn(BRAVE, [url], { detached: true, stdio: 'ignore' }).unref() : openUrl(url);
+    return 'spotify web';
+  }
   BRAVE ? spawn(BRAVE, [url || 'https://music.youtube.com'], { detached: true, stdio: 'ignore' }).unref() : openUrl(url || 'https://music.youtube.com');
   return url ? 'playlist' : 'sin playlist';
 }
@@ -1175,18 +1198,21 @@ http.createServer(async (req, res) => {
         const exe = exePath(g);
         if (!exe) return res.writeHead(400).end(JSON.stringify({ error: `No sé abrir ${g.name} como administrador.` }));
         openAsAdmin(exe);
-        if (g.tipo === 'juego') { musicaParaJugar(g).catch(() => {}); vigilar(g); }
+        if (g.tipo === 'juego') { musicaParaJugar(g).catch(e => console.error('Música para jugar:', e.message)); vigilar(g); }
         return res.writeHead(200).end(JSON.stringify({ name: g.name, admin: true, fans: await fansForGame(g), historia: g.tipo === 'juego' && esDeHistoria(g) }));
       }
       g.url ? openUrl(g.url) : openApp(g.app);
-      if (g.tipo === 'juego') { musicaParaJugar(g).catch(() => {}); vigilar(g); }
+      if (g.tipo === 'juego') { musicaParaJugar(g).catch(e => console.error('Música para jugar:', e.message)); vigilar(g); }
       // historia: true → no se puso música (Visión te lo dice y te recuerda cómo pedirla)
       return res.writeHead(200).end(JSON.stringify({ name: g.name, fans: await fansForGame(g), historia: g.tipo === 'juego' && esDeHistoria(g) }));
     }
     // «Pon música para jugar», «reproduce la playlist videojuegos»: tu playlist en Brave, en el PC
     if (req.method === 'POST' && req.url === '/musica-jugar') {
       const r = await musicaParaJugar(null, { forzar: true });
-      return res.writeHead(200).end(JSON.stringify({ dice: r === 'playlist' ? 'Poniendo tu playlist de videojuegos en el PC.' : 'No encontré tu playlist «Videojuegos» en YouTube Music; abrí YouTube Music en el PC.' }));
+      const dice = { playlist: 'Poniendo tu playlist de videojuegos en el PC.', 'spotify app': 'Poniendo tu playlist de videojuegos en Spotify.',
+        'spotify web': 'Abrí tu playlist de videojuegos en Spotify (en Brave): dale play, Spotify web no arranca sola.' }[r] ||
+        'No encontré tu playlist «Videojuegos» en YouTube Music; abrí YouTube Music en el PC.';
+      return res.writeHead(200).end(JSON.stringify({ dice }));
     }
     // Botón de foto de la app de Windows: captura de la pantalla (solo desde este PC: no está en la lista de la nube)
     if (req.method === 'POST' && req.url === '/captura-foto') {
