@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -67,6 +68,8 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     _subs.add(Nube.dispositivos.stream.listen((l) => setState(() => _dispositivos = l)));
     _subs.add(Nube.ordenes.stream.listen(_orden));
     _subs.add(Oido.eventos.listen(_eventoVoz));
+    // Escritorio: avisos del motor (mantener X en el control abre o cierra la biblioteca de la app, no la de la web)
+    if (!_celular) _subs.add(Motor.eventos().listen(_eventoMotor));
     _revisarMotor();
     // En el celular el estado del PC llega por la nube: se consulta con menos frecuencia
     _reloj = Timer.periodic(Duration(seconds: _celular ? 30 : 15), (_) => _revisarMotor());
@@ -298,9 +301,30 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _eventoMotor(Map<String, dynamic> d) async {
+    if (!mounted) return;
+    if (d['tipo'] == 'biblioteca') {
+      if (_bibliotecaAbierta) {
+        Navigator.of(context).popUntil((r) => r.isFirst);
+        return;
+      }
+      await windowManager.show(); // estaba en la bandeja o detrás de un juego
+      await windowManager.focus();
+      _abrirBiblioteca();
+    } else if (d['tipo'] == 'aviso' && '${d['texto'] ?? ''}'.isNotEmpty) {
+      final texto = '${d['texto']}';
+      _sistema(texto);
+      Voz.decir(texto.replaceFirst(RegExp(r'^\S+\s'), '')); // sin el emoji del comienzo
+    }
+  }
+
   // Biblioteca de juegos: lo que elijas allí llega como una orden normal («abre X en el pc»)
+  bool _bibliotecaAbierta = false;
   Future<void> _abrirBiblioteca() async {
+    if (_bibliotecaAbierta) return;
+    _bibliotecaAbierta = true;
     final orden = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const Biblioteca()));
+    _bibliotecaAbierta = false;
     if (orden != null && mounted) {
       // Si Visión aún termina de responder («Tu biblioteca…»), se espera un momento
       for (var i = 0; _ocupado && i < 20; i++) { await Future.delayed(const Duration(milliseconds: 250)); }
@@ -312,8 +336,67 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       r'estrategia|informe|ensayo|paso a paso|a fondo|en profundidad|detallad[oa]|en detalle|pros y contras|ventajas y desventajas|'
       r'optimiza|corrige|depura|investiga|investigacion)\b');
 
+  // Fotos grandes (o capturas de varias pantallas): a máximo 1280 px de ancho, para que suban rápido y quepan
+  // en el límite de la nube. Las que ya son pequeñas pasan tal cual.
+  Future<Uint8List> _reducir(Uint8List bytes) async {
+    final img = (await (await ui.instantiateImageCodec(bytes)).getNextFrame()).image;
+    final ancho = img.width;
+    img.dispose();
+    if (ancho <= 1600 && bytes.length <= 3 * 1024 * 1024) return bytes;
+    final chica = (await (await ui.instantiateImageCodec(bytes, targetWidth: ancho > 1280 ? 1280 : ancho)).getNextFrame()).image;
+    final png = await chica.toByteData(format: ui.ImageByteFormat.png);
+    chica.dispose();
+    if (png == null) throw Exception('no pude reducir la imagen');
+    return png.buffer.asUint8List();
+  }
+
+  // Escritorio: captura de la pantalla (Visión se esconde un momento para no salir en ella) o una imagen del PC
+  Future<void> _elegirFotoPC() async {
+    final opcion = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Tema.panel2,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: const Icon(Icons.screenshot_monitor_outlined, color: Tema.acento), title: const Text('Captura de la pantalla'),
+              subtitle: const Text('Me escondo un momento y miro lo que tienes abierto'), onTap: () => Navigator.pop(c, 'pantalla')),
+          ListTile(leading: const Icon(Icons.image_outlined, color: Tema.tenue), title: const Text('Elegir una imagen del PC'),
+              onTap: () => Navigator.pop(c, 'archivo')),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+    if (opcion == null) return;
+    try {
+      Uint8List bytes;
+      if (opcion == 'pantalla') {
+        await windowManager.hide();
+        await Future.delayed(const Duration(milliseconds: 400)); // que la ventana alcance a desaparecer
+        try {
+          bytes = await Motor.capturaPantalla();
+        } finally {
+          await windowManager.show();
+          await windowManager.focus();
+        }
+      } else {
+        final f = await ImagePicker().pickImage(source: ImageSource.gallery);
+        if (f == null) return;
+        bytes = await f.readAsBytes();
+      }
+      bytes = await _reducir(bytes);
+      setState(() => _foto = bytes);
+      _sistema('${opcion == 'pantalla' ? '🖥️ Captura lista' : '🖼️ Imagen lista'}. Pregúntame por ella (escribe o di «Hola Visión»), o toca enviar y te digo qué veo.');
+    } catch (e) {
+      final causa = '$e'.replaceFirst('Exception: ', '');
+      _sistema(opcion == 'pantalla'
+          ? 'No pude tomar la captura: ${causa.contains('Connection') || causa.contains('SocketException') ? 'el motor de Visión no está encendido' : causa}.'
+          : 'No pude abrir la imagen: $causa');
+    }
+  }
+
   // Cámara o galería; la foto queda lista y se manda con lo siguiente que escribas o digas
   Future<void> _elegirFoto() async {
+    if (!_celular) return _elegirFotoPC();
     final origen = await showModalBottomSheet<ImageSource>(
       context: context,
       backgroundColor: Tema.panel2,
@@ -547,9 +630,8 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
             child: Row(children: [
-              if (_celular)
-                IconButton(
-                  tooltip: 'Mostrarme una foto',
+              IconButton(
+                  tooltip: _celular ? 'Mostrarme una foto' : 'Mostrarme la pantalla o una imagen',
                   onPressed: _ocupado ? null : _elegirFoto,
                   icon: Icon(Icons.photo_camera_outlined, color: _foto != null ? Tema.acento : Tema.tenue),
                 ),

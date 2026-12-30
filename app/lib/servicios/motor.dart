@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -49,6 +50,46 @@ class Motor {
     final r = await http.get(Uri.parse('$_base/rutinas'), headers: _cabeceras).timeout(const Duration(seconds: 20));
     if (r.statusCode != 200) return [];
     return (jsonDecode(utf8.decode(r.bodyBytes)) as List).cast<Map<String, dynamic>>();
+  }
+
+  /// Captura de la pantalla del PC (PNG) para el botón de foto de la app de Windows
+  static Future<Uint8List> capturaPantalla() async {
+    final j = await post('/captura-foto');
+    final b64 = '${j['imagen'] ?? ''}';
+    if (b64.isEmpty) throw Exception('El motor no devolvió la captura.');
+    return base64Decode(b64);
+  }
+
+  /// Avisos del motor de este PC (solo escritorio): {tipo: 'biblioteca'} al mantener X en el control,
+  /// {tipo: 'aviso', texto} (p. ej. los ventiladores por calor). Si el motor se apaga o se reinicia, se
+  /// reconecta solo cada 10 s (que el motor esté apagado es normal: no es un error que haya que mostrar).
+  static Stream<Map<String, dynamic>> eventos() {
+    late final StreamController<Map<String, dynamic>> c;
+    var activo = true;
+    Future<void> escuchar() async {
+      while (activo) {
+        final cliente = http.Client();
+        try {
+          final r = await cliente.send(http.Request('GET', Uri.parse('$motorUrl/eventos'))..headers.addAll(_cabeceras));
+          if (r.statusCode == 200) {
+            await for (final linea in r.stream.transform(utf8.decoder).transform(const LineSplitter())) {
+              if (!activo) break;
+              if (!linea.startsWith('data: ')) continue; // «: latido» y líneas vacías
+              final d = jsonDecode(linea.substring(6));
+              if (d is Map<String, dynamic>) c.add(d);
+            }
+          }
+        } catch (_) {
+          // motor apagado o reiniciándose: se reintenta abajo
+        } finally {
+          cliente.close();
+        }
+        if (activo) await Future.delayed(const Duration(seconds: 10));
+      }
+    }
+
+    c = StreamController<Map<String, dynamic>>(onListen: escuchar, onCancel: () => activo = false);
+    return c.stream;
   }
 
   static Future<Map<String, dynamic>> post(String ruta, [Map<String, dynamic> datos = const {}]) async {

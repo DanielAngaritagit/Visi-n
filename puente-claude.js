@@ -912,6 +912,18 @@ async function capturarPantalla(archivo) {
   return archivo;
 }
 
+// Captura para el botón de foto de la app de Windows: la misma captura PNG de «toma una captura» (la app la
+// reduce antes de mandarla a la nube), devuelta en base64; el temporal se borra enseguida
+async function capturaParaFoto() {
+  const archivo = path.join(os.tmpdir(), `vision-captura-${process.pid}.png`);
+  try {
+    await capturarPantalla(archivo);
+    return fs.readFileSync(archivo).toString('base64');
+  } finally {
+    fs.rm(archivo, { force: true }, () => {});
+  }
+}
+
 // «¿Qué hay en mi pantalla?», «ayúdame con este error en pantalla», «tradúceme lo que estoy viendo»: Claude
 // recibe una captura recién tomada (en una carpeta oculta del cerebro, que no se sube a la nube y se sobrescribe)
 const PANTALLA_RX = /\b(pantalla|lo que (estoy viendo|tengo abierto|veo)|mira (esto|mi pc|lo que tengo))\b/;
@@ -1175,6 +1187,10 @@ http.createServer(async (req, res) => {
     if (req.method === 'POST' && req.url === '/musica-jugar') {
       const r = await musicaParaJugar(null, { forzar: true });
       return res.writeHead(200).end(JSON.stringify({ dice: r === 'playlist' ? 'Poniendo tu playlist de videojuegos en el PC.' : 'No encontré tu playlist «Videojuegos» en YouTube Music; abrí YouTube Music en el PC.' }));
+    }
+    // Botón de foto de la app de Windows: captura de la pantalla (solo desde este PC: no está en la lista de la nube)
+    if (req.method === 'POST' && req.url === '/captura-foto') {
+      return res.writeHead(200).end(JSON.stringify({ imagen: await capturaParaFoto() }));
     }
     // Avisos del motor a la web (p. ej. «abre la biblioteca» al mantener X en el control)
     if (req.method === 'GET' && req.url === '/eventos') {

@@ -78,6 +78,9 @@ function ejecutar(prompt, { profundo = false } = {}) {
 }
 
 // Una foto («¿qué es esto?»): se le manda a Claude como imagen (entrada stream-json) y se lee el resultado final
+// Tipo de imagen por sus primeros bytes (en base64): PNG «iVBOR», GIF «R0lG», WebP «UklGR»; si no, JPEG
+const tipoImagen = b64 => (b64.startsWith('iVBOR') ? 'image/png' : b64.startsWith('R0lG') ? 'image/gif' : b64.startsWith('UklGR') ? 'image/webp' : 'image/jpeg');
+
 function ejecutarConImagen(jpegBase64, pregunta, sistema) {
   fs.mkdirSync(CASA, { recursive: true });
   return new Promise((resolve, reject) => {
@@ -106,13 +109,14 @@ function ejecutarConImagen(jpegBase64, pregunta, sistema) {
     hijo.on('error', e => fin(reject, new Error('No pude iniciar Claude en la nube: ' + e.message)));
     hijo.on('close', () => fin(reject, new Error((err || 'Claude no respondió.').trim().slice(0, 300))));
     hijo.stdin.end(JSON.stringify({ type: 'user', message: { role: 'user', content: [
-      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpegBase64 } },
+      // El celular manda JPEG; la app de Windows puede mandar PNG (capturas de pantalla) o lo que elijas
+      { type: 'image', source: { type: 'base64', media_type: tipoImagen(jpegBase64), data: jpegBase64 } },
       { type: 'text', text: pregunta }
     ] } }) + '\n');
   });
 }
 
-const OJOS = `Eres VISIÓN, el asistente personal de Daniel, y estás mirando una foto que te mandó desde el celular. Responde en ` +
+const OJOS = `Eres VISIÓN, el asistente personal de Daniel, y estás mirando una foto o captura de pantalla que te mandó (desde el celular o el PC). Responde en ` +
   `español: empieza con 1 o 2 frases que respondan lo que pregunta (se leen en voz alta) y después, solo si hace falta, el ` +
   `detalle, sin tablas. Si hay texto en otro idioma y pide traducir, tradúcelo completo. Si son cuentas, facturas o precios, haz ` +
   `las cuentas (pesos colombianos si no se ve otra moneda). Si es un error de software, explica la causa y cómo arreglarlo. Si ` +
